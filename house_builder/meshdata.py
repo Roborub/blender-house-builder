@@ -1,0 +1,174 @@
+"""A small mesh container that tracks UVs while geometry is built. No ``bpy``."""
+
+from __future__ import annotations
+
+import math
+
+Vec = tuple[float, float, float]
+
+# Gap between lightmap islands, as a fraction of the lightmap (4 px at 1024).
+LIGHTMAP_PADDING = 4 / 1024
+
+
+def add(a: Vec, b: Vec) -> Vec:
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def sub(a: Vec, b: Vec) -> Vec:
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def scale(a: Vec, s: float) -> Vec:
+    return (a[0] * s, a[1] * s, a[2] * s)
+
+
+def dot(a: Vec, b: Vec) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def cross(a: Vec, b: Vec) -> Vec:
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+
+def normalize(a: Vec) -> Vec:
+    return scale(a, 1 / math.sqrt(dot(a, a)))
+
+
+def face_normal(points: list[Vec]) -> Vec:
+    return normalize(cross(sub(points[1], points[0]), sub(points[-1], points[0])))
+
+
+class MeshData:
+    """Welded vertices plus faces with a material and an island each.
+
+    Faces in one island are coplanar and stay joined in the lightmap. Faces
+    added without an island get their own.
+    """
+
+    def __init__(self) -> None:
+        self.vertices: list[Vec] = []
+        self.faces: list[tuple[int, ...]] = []
+        self.materials: list[str] = []
+        self.islands: list[int] = []
+        self._lookup: dict[tuple[int, int, int], int] = {}
+        self._island_count = 0
+
+    def new_island(self) -> int:
+        self._island_count += 1
+        return self._island_count - 1
+
+    def _vertex(self, p: Vec) -> int:
+        key = (round(p[0] * 1e5), round(p[1] * 1e5), round(p[2] * 1e5))
+        if key not in self._lookup:
+            self._lookup[key] = len(self.vertices)
+            self.vertices.append(p)
+        return self._lookup[key]
+
+    def face(self, points: list[Vec], outward: Vec, material: str, island: int | None = None):
+        """Add a flat face, winding it so its normal points along ``outward``."""
+        if dot(face_normal(points), outward) < 0:
+            points = points[::-1]
+        self.faces.append(tuple(self._vertex(p) for p in points))
+        self.materials.append(material)
+        self.islands.append(self.new_island() if island is None else island)
+
+    def box(self, low: Vec, high: Vec, material: str, skip: tuple[str, ...] = ()):
+        """Axis-aligned box. ``skip`` names hidden sides such as ``-z``."""
+        for axis, name in enumerate("xyz"):
+            a, b = [i for i in range(3) if i != axis]
+            for sign, plane in ((-1, low[axis]), (1, high[axis])):
+                if ("-" if sign < 0 else "+") + name in skip:
+                    continue
+                points = []
+                for pa, pb in ((low, low), (high, low), (high, high), (low, high)):
+                    p = [0.0, 0.0, 0.0]
+                    p[axis], p[a], p[b] = plane, pa[a], pb[b]
+                    points.append(tuple(p))
+                outward = [0.0, 0.0, 0.0]
+                outward[axis] = sign
+                self.face(points, tuple(outward), material)
+
+    def points(self, index: int) -> list[Vec]:
+        return [self.vertices[v] for v in self.faces[index]]
+
+    def normal(self, index: int) -> Vec:
+        return face_normal(self.points(index))
+
+    @property
+    def triangle_count(self) -> int:
+        return sum(len(f) - 2 for f in self.faces)
+
+    def _flat(self, index: int) -> list[tuple[float, float]]:
+        """Face corners in metres on the face's own plane, with V pointing uphill."""
+        n = self.normal(index)
+        if abs(n[2]) > 0.999:
+            u, v = (1.0, 0.0, 0.0), (0.0, math.copysign(1.0, n[2]), 0.0)
+        else:
+            u = normalize(cross((0.0, 0.0, 1.0), n))
+            v = cross(n, u)
+        return [(dot(p, u), dot(p, v)) for p in self.points(index)]
+
+    def tiling_uvs(self, texture_size: float) -> list[list[tuple[float, float]]]:
+        """UVs at one constant texel density, for tiling textures."""
+        return [
+            [(u / texture_size, v / texture_size) for u, v in self._flat(i)]
+            for i in range(len(self.faces))
+        ]
+
+    def lightmap_uvs(self) -> list[list[tuple[float, float]]]:
+        """UVs inside 0..1 where no two islands overlap, for baked lighting."""
+        flats = [self._flat(i) for i in range(len(self.faces))]
+        bounds: dict[int, list[float]] = {}
+        for island, flat in zip(self.islands, flats):
+            box = bounds.setdefault(island, [math.inf, math.inf, -math.inf, -math.inf])
+            for u, v in flat:
+                box[0], box[1] = min(box[0], u), min(box[1], v)
+                box[2], box[3] = max(box[2], u), max(box[3], v)
+
+        # Lay every island on its long side, then fill rows from the tallest down.
+        sizes = {}
+        for island, (u0, v0, u1, v1) in bounds.items():
+            w, h = u1 - u0, v1 - v0
+            sizes[island] = (h, w, True) if h > w else (w, h, False)
+        order = sorted(sizes, key=lambda i: (-sizes[i][1], -sizes[i][0], i))
+        side = max(
+            math.sqrt(sum(w * h for w, h, _ in sizes.values())),
+            max(w for w, _, _ in sizes.values()),
+        )
+        while (placed := _pack_rows(sizes, order, side)) is None:
+            side *= 1.02
+
+        result = []
+        for island, flat in zip(self.islands, flats):
+            u0, v0, _, _ = bounds[island]
+            x, y = placed[island]
+            turned = sizes[island][2]
+            corners = []
+            for u, v in flat:
+                du, dv = u - u0, v - v0
+                if turned:  # Rotate instead of swapping axes, so nothing is mirrored.
+                    du, dv = sizes[island][0] - dv, du
+                corners.append(((x + du) / side, (y + dv) / side))
+            result.append(corners)
+        return result
+
+
+def _pack_rows(sizes, order, side):
+    pad = side * LIGHTMAP_PADDING
+    x = y = pad
+    row_height = 0.0
+    placed = {}
+    for island in order:
+        w, h, _ = sizes[island]
+        if x + w + pad > side:
+            x, y, row_height = pad, y + row_height + pad, 0.0
+        if x + w + pad > side or y + h + pad > side:
+            return None
+        placed[island] = (x, y)
+        x += w + pad
+        row_height = max(row_height, h)
+    return placed
