@@ -9,24 +9,26 @@ from mathutils import Matrix, Vector
 
 from .dimensions import GAP, format_length, measure_lines
 from .drawn import (
+    clear_away,
     find_building,
     keep_open,
     new_building,
     plan_object,
     read_plan,
     rebuild,
-    remove_building,
 )
 from .overlay import draw_lines, is_imperial, lift, screen_right
 from .opening_objects import restore, snapshot
 from .plan import Plan, nearest_wall
 from .snapping import snap
+from .storeys import neighbours
 from .viewport_tool import (
     DIGITS, DRAG_PIXELS, NAVIGATION, REACH_PIXELS, ViewportTool, box_lines, is_tool_running,
 )
 
 GHOST = (0.45, 0.8, 1.0, 1.0)
 CLOSE = (0.4, 1.0, 0.45, 1.0)
+GUIDE = (0.8, 0.8, 0.8, 0.5)
 ERASE = (1.0, 0.3, 0.25, 1.0)
 
 
@@ -58,8 +60,12 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
         self.building = building.name if building else None
         self.plan = Plan()
         self.frame = Matrix.Identity(4)
+        self.below = Plan()  # The walls of the storey below, to line up with.
         if building:
             source = plan_object(building)
+            lower = neighbours(building)[0]
+            if lower:
+                self.below = read_plan(plan_object(lower))
             self.frame = source.matrix_world.copy()
             self.plan = read_plan(source, self.settings(context).read())
             keep_open([building.name])
@@ -93,6 +99,7 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
         if new:
             self.close_building()
             self.building, self.plan, self.history = None, Plan(), []
+            self.below = Plan()
             self.frame = Matrix.Identity(4)
         self.keep_going(context)
 
@@ -167,6 +174,7 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
             self.plan if not event.shift else Plan(), self.cursor, self.start, reach,
             0.0 if event.shift else settings.grid,
             settings.snap_angles and not event.shift and self.mode == "WALL",
+            self.below if not event.shift else Plan(),
         )
 
     def click(self, context, event):
@@ -317,8 +325,7 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
         keep_open([])
         building = bpy.data.collections.get(self.building) if self.building else None
         if building and not self.plan.walls:
-            remove_building(building)
-            return None
+            return None if clear_away(building) else building
         if building:
             rebuild(building, self.plan)
         return building
@@ -367,6 +374,8 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
             wall = self.plan.walls[self.erasing]
             box = box_lines(*self.plan.ends(wall), wall.thickness, wall.height)
             draw_lines([at(p, z) for p, z in box], ERASE, 3, through=1)
+        guides = [p for w in self.below.walls for p in self.below.ends(w)]
+        draw_lines([at(p) for p in guides], GUIDE, 1.5, through=1)
         segments = self.segments()
         closes = self.target is not None and self.target.kind and not self.typed
         color = CLOSE if closes else GHOST

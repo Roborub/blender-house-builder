@@ -11,7 +11,7 @@ from mathutils import Vector
 from . import opening_objects as objects
 from .dimensions import format_length
 from .drawn import (
-    all_plans, find_building, keep_open, plan_object, read_plan, rebuild, remove_building,
+    all_plans, clear_away, find_building, keep_open, plan_object, read_plan, rebuild,
 )
 from .openings import place
 from .overlay import draw_lines, is_imperial
@@ -415,9 +415,9 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
         self.put_back()
         self.end(context)
         keep_open([])
-        for source in all_plans():
-            if not source.data.edges:
-                remove_building(find_building(source))
+        for name in [find_building(o).name for o in all_plans() if not o.data.edges]:
+            if name in bpy.data.collections:
+                clear_away(bpy.data.collections[name])
         building = bpy.data.collections.get(self.last) if self.last else None
         if building:
             for other in context.selected_objects:

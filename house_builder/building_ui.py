@@ -29,6 +29,9 @@ from .plan import area
 from .properties import blender_property, read_params
 from .room_tool import HOUSE_OT_pick_room
 from .state import is_paused, paused
+from .storey_ui import CLASSES as STOREY_CLASSES
+from .storey_ui import draw_storeys
+from .storeys import ground, show_up_to, storeys
 from .viewport_tool import is_tool_running, running_tool
 
 
@@ -71,8 +74,15 @@ def _pick_room(self, context):
 
 def _show_roof(self, context):
     building = find_building(self.id_data) if isinstance(self.id_data, bpy.types.Object) else None
-    if building:
-        show_covers(building)
+    for storey in storeys(building) if building else ():
+        show_covers(storey)
+
+
+def _show_above(self, context):
+    building = find_building(context.active_object)
+    if building and find_building(self.id_data) == ground(building):
+        show_up_to(building, self.show_above)
+        _show_roof(self, context)
 
 
 class HouseWallSettings(bpy.types.PropertyGroup):
@@ -130,6 +140,11 @@ class HouseBuildingSettings(bpy.types.PropertyGroup):
             name="Show Roof",
             description="Turn off to hide the roof and ceiling. Exports include them either way",
             default=True, update=_show_roof,
+        ),
+        "show_above": BoolProperty(
+            name="Show Floors Above",
+            description="Show the whole building instead of looking into the floor you work on",
+            default=False, update=_show_above,
         ),
     }
 
@@ -244,6 +259,8 @@ class HOUSE_PT_floor_plan(bpy.types.Panel):
         settings = context.scene.house_builder_wall
         building = find_building(context.active_object)
 
+        if building:
+            draw_storeys(layout, building)
         tool = running_tool(context)
         grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
         grid.scale_y = 1.4
@@ -307,8 +324,8 @@ class HOUSE_PT_building(bpy.types.Panel):
         building = find_building(context.active_object)
         if building:
             settings = plan_object(building).house_builder
-            layout.label(text=building.name, icon="HOME")
-            layout.prop(settings, "show_roof")
+            layout.label(text=ground(building).name, icon="HOME")
+            layout.prop(plan_object(ground(building)).house_builder, "show_roof")
             whole = settings
             if whole.rooms:
                 layout.template_list("HOUSE_UL_rooms", "", whole, "rooms", whole, "active_room",
@@ -350,7 +367,7 @@ class HOUSE_PT_building(bpy.types.Panel):
             triangles = sum(
                 len(p.vertices) - 2
                 for role in ("PART", "OPENING", "LEAF")
-                for o in with_role(building, role) for p in o.data.polygons
+                for s in storeys(building) for o in with_role(s, role) for p in o.data.polygons
             )
             box.label(text=f"{triangles} triangles")
             box.prop(context.scene.house_builder, "engine")
@@ -359,6 +376,7 @@ class HOUSE_PT_building(bpy.types.Panel):
 
 
 CLASSES = (
+    *STOREY_CLASSES,
     HouseWallSettings,
     HouseRoom,
     HouseBuildingSettings,

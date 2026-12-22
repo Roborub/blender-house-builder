@@ -131,8 +131,12 @@ class Plan:
 
     def remove_wall(self, index: int) -> None:
         """Remove a wall, and rejoin any straight wall it had split in two."""
-        wall = self.walls.pop(index)
-        for i in (wall.a, wall.b):
+        self.remove_walls({index})
+
+    def remove_walls(self, indices: set[int]) -> None:
+        gone = [self.walls[i] for i in sorted(indices)]
+        self.walls = [w for i, w in enumerate(self.walls) if i not in indices]
+        for i in dict.fromkeys(end for w in gone for end in (w.a, w.b)):
             rest = [w for w in self.walls if i in (w.a, w.b)]
             if len(rest) != 2:
                 continue

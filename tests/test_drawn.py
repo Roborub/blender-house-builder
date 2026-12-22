@@ -419,3 +419,75 @@ def test_rooms_have_their_own_settings(building):
     plan.walls.pop()
     rebuild(building, plan)
     assert not settings.rooms and settings.room_scope == "ALL"
+
+
+def test_storeys(building, tmp_path):
+    from house_builder.storeys import storeys
+
+    add = bpy.ops.house_builder.add_storey
+    source = plan_object(building)
+    height = world_box(parts(building)["Roof"])[5]
+    assert add() == {"FINISHED"} and add() == {"FINISHED"}
+    first, second, third = storeys(building)
+    assert first == building and find_building(bpy.context.active_object) == third
+    assert [plan_object(s).location.z for s in (second, third)] == pytest.approx([3.0, 6.0])
+    # Only the top has a roof, and it moved up by two storeys.
+    assert ["Roof" in parts(s) for s in (first, second, third)] == [False, False, True]
+    bpy.context.view_layer.update()
+    assert world_box(parts(third)["Roof"])[5] == pytest.approx(height + 6)
+    # Outside walls meet the ones below.
+    assert world_box(parts(second)["Walls"])[2] == pytest.approx(2.7)
+
+    # Going down hides what is above and opens the ceiling.
+    bpy.ops.house_builder.go_to_storey(index=0)
+    assert second.hide_viewport and third.hide_viewport
+    assert parts(first)["Ceiling"].hide_viewport and not parts(first)["Walls"].hide_viewport
+    source.house_builder.show_above = True
+    assert not second.hide_viewport and not parts(first)["Ceiling"].hide_viewport
+    source.house_builder.show_above = False
+
+    # The export has every storey, also hidden ones, and leaves the scene as it was.
+    path = export_building(building, tmp_path, "UNITY")
+    assert second.hide_viewport
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.fbx(filepath=str(path))
+    new = [o for o in bpy.data.objects if o not in before]
+    assert max(world_box(o)[5] for o in new) == pytest.approx(height + 6, abs=1e-3)
+    for o in new:
+        bpy.data.objects.remove(o)
+    bpy.context.view_layer.objects.active = source
+
+    # A smaller storey leaves a roof beside it, and higher walls lift it.
+    rebuild(third, draw([(0, 0), (2, 0), (2, 3), (0, 3)]))
+    assert "Roof" in parts(second)
+    plan = read_plan(source)
+    for i in range(4):
+        plan = plan.resized(i, 3.5, 0.15)
+    rebuild(first, plan)
+    assert plan_object(third).location.z == pytest.approx(6.8)
+
+    # Rooms are kept by storey. Removing one lets the others down.
+    assert len(plan_object(second).house_builder.rooms) == 1
+    name = third.name
+    bpy.ops.house_builder.remove_storey(index=1)
+    assert [s.name for s in storeys(building)] == [building.name, name]
+    assert plan_object(third).location.z == pytest.approx(3.8)
+    assert "Roof" in parts(building)
+    remove_building(building)
+    assert not bpy.data.objects
+
+
+def test_a_storey_keeps_only_the_outside_walls(building):
+    from house_builder.storeys import storeys
+
+    plan = draw(SQUARE)
+    plan.add_wall((0, 1.5), (4, 1.5), 2.7, 0.15)
+    plan.add_wall((4, 2), (9, 2), 2.7, 0.15)
+    plan.add_wall((2, 0), (2, 1), 2.7, 0.15)
+    plan.curves[plan.points.index((4, 0))] = 1.0
+    rebuild(building, plan)
+    bpy.ops.house_builder.add_storey()
+    upper = read_plan(plan_object(storeys(building)[1]))
+    assert len(plan_object(storeys(building)[1]).house_builder.rooms) == 1
+    assert max(p[0] for p in upper.points) == 4 and len(upper.walls) == 4
+    assert list(upper.curves.values()) == [1.0]

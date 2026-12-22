@@ -12,6 +12,7 @@ from .dimensions import plan_lines
 from . import room_records
 from .drawn import all_plans, find_building, plan_object, read_plan
 from .plan import Layout
+from .storeys import storeys
 
 COLOR = (1.0, 0.72, 0.2, 1.0)
 ROOM_COLOR = (0.25, 0.65, 1.0)
@@ -95,8 +96,10 @@ def _draw():
     if not settings.show_measurements:
         return
     names = set()
+    here = find_building(context.active_object)
+    others = {plan_object(s) for s in storeys(here) if s != here} if here else ()
     for obj in all_plans():
-        if not obj.visible_get():
+        if not obj.visible_get() or obj in others:  # Only the storey that is worked on.
             continue
         names.add(obj.name)
         plan = read_plan(obj, settings.read())

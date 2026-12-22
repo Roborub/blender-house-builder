@@ -13,7 +13,7 @@ ANGLE_STEP = math.radians(45)
 @dataclass(frozen=True)
 class Snap:
     point: Point
-    kind: str = ""  # POINT, WALL, or empty.
+    kind: str = ""  # POINT, WALL, BELOW, or empty.
     guide: Point | None = None  # A point this one lines up with.
 
 
@@ -22,11 +22,11 @@ def _round(value: float, step: float) -> float:
 
 
 def snap(plan: Plan, cursor: Point, start: Point | None, reach: float, grid: float,
-         angles: bool) -> Snap:
+         angles: bool, below: Plan = Plan()) -> Snap:
     """The best point near ``cursor``: a wall's end, a wall, or the grid.
 
     ``reach`` is how close to a wall counts as on it. With ``start`` and ``angles``,
-    the new wall keeps to steps of 45 degrees.
+    the new wall keeps to steps of 45 degrees. ``below`` has the walls of the storey below.
     """
     others = [p for p in plan.points if p != start]
     if others:
@@ -36,6 +36,11 @@ def snap(plan: Plan, cursor: Point, start: Point | None, reach: float, grid: flo
 
     if start is None or not angles or math.dist(start, cursor) < 1e-6:
         found = _on_wall(plan, cursor, reach, grid)
+        if found is None and below.points:
+            corner = min(below.points, key=lambda p: math.dist(p, cursor))
+            found = corner if math.dist(corner, cursor) < reach else None
+            found = found or getattr(_on_wall(below, cursor, reach, grid), "point", None)
+            found = found and Snap(found, "BELOW")
         return found or Snap((_round(cursor[0], grid), _round(cursor[1], grid)))
 
     angle = math.atan2(cursor[1] - start[1], cursor[0] - start[0])
@@ -57,7 +62,7 @@ def snap(plan: Plan, cursor: Point, start: Point | None, reach: float, grid: flo
         return Snap(at(min(hits)[1]), "WALL")
     # Line up with another point, so a room closes square whatever its lengths are.
     level = []
-    for p in others:
+    for p in [*others, *below.points]:
         t = (p[0] - start[0]) * d[0] + (p[1] - start[1]) * d[1]
         if t > 0.01 and abs(t - along) < reach:
             level.append((abs(t - along), t, p))

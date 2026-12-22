@@ -6,9 +6,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import bpy
+from mathutils import Matrix
 
 from .drawn import PART_KEY, plan_object
 from .meshes import with_role
+from .storeys import ground, storeys
 
 ENGINES = (
     ("UNITY", "Unity", "One FBX"),
@@ -21,29 +23,47 @@ def export_building(collection, directory, engine: str = "UNITY") -> Path:
     """Write a building to one file in ``directory``, and return the file."""
     if engine not in {e[0] for e in ENGINES}:
         raise ValueError(f"Unknown engine: {engine}")
-    parts = with_role(collection, "PART")
-    hulls = with_role(collection, "COLLISION")
+    collection = ground(collection)
+    stack = storeys(collection)
+
+    def every(role):
+        return [o for storey in stack for o in with_role(storey, role)]
+
+    parts, hulls = every("PART"), every("COLLISION")
     if not parts:
         raise ValueError(f"{collection.name} has no walls to export")
     names = {}
     if engine == "UNREAL":
         # Unreal matches collision to a mesh by the name after UCX_.
-        by_part = {p[PART_KEY]: p.name for p in parts}
+        by_part = {(p.parent, p[PART_KEY]): p.name for p in parts}
         for i, hull in enumerate(hulls):
-            if hull[PART_KEY] in by_part:
-                names[hull] = f"UCX_{by_part[hull[PART_KEY]]}_{i:02d}"
+            if (hull.parent, hull[PART_KEY]) in by_part:
+                names[hull] = f"UCX_{by_part[hull.parent, hull[PART_KEY]]}_{i:02d}"
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     suffix = "glb" if engine == "GLTF" else "fbx"
     path = directory / f"{bpy.path.clean_name(collection.name)}.{suffix}"
-    leaves = with_role(collection, "LEAF")
-    everything = parts + with_role(collection, "OPENING") + leaves + hulls
+    leaves = every("LEAF")
+    everything = parts + every("OPENING") + leaves + hulls
     # Unity's baked axes come out wrong for children of turned objects, so there the
     # leaves stand next to their door frames. They still turn on their hinges.
     loose = leaves if engine == "UNITY" else []
-    with _ready_to_export(everything, plan_object(collection), names, loose):
+    with _all_shown(stack), _ready_to_export(everything, plan_object(collection), names, loose):
         _write(path, engine)
     return path
+
+
+@contextmanager
+def _all_shown(stack):
+    """Storeys above the one that is worked on may be hidden."""
+    hidden = [(c, c.hide_viewport) for c in stack[1:]]
+    for storey, _ in hidden:
+        storey.hide_viewport = False
+    try:
+        yield
+    finally:
+        for storey, hide in hidden:
+            storey.hide_viewport = hide
 
 
 def _write(path: Path, engine: str) -> None:
@@ -91,7 +111,9 @@ def _ready_to_export(objects, plan, names, loose):
     try:
         for obj, parent, matrix in parents:
             obj.parent = plan
-            obj.matrix_basis = parent.matrix_basis @ matrix
+            above = parent.parent  # The storey's plan, or the building's own.
+            level = above.matrix_basis if above != plan else Matrix.Identity(4)
+            obj.matrix_basis = level @ parent.matrix_basis @ matrix
         centred = plan.matrix_world.copy()
         centred.translation = (0.0, 0.0, 0.0)
         plan.matrix_world = centred

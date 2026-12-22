@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from house_builder.building import build_parts
+from house_builder.building import Around, build_collision, build_parts
 from house_builder.building_params import BuildingParams
 from house_builder.plan import Layout, Plan, area
 from house_builder.regions import combine, spread
@@ -107,7 +107,7 @@ def test_different_roofs_meet_above_the_wall(left, right):
 ])
 def test_no_roof_below_another_storey(kind, above, left):
     layout = draw(*HOUSE)
-    parts = build_parts(layout, BuildingParams(roof=kind), above=[above])
+    parts = build_parts(layout, BuildingParams(roof=kind), around=Around(above=[above]))
     assert (covered(parts["Roof"]) if left else 0) == pytest.approx(left, rel=0.01)
     assert ("Roof" in parts) == bool(left)
     assert covered(parts["Ceiling"], up=False) == pytest.approx(6.6 * 4.8)
@@ -130,3 +130,30 @@ def test_the_middle_is_inside():
     for points in (box(0, 0, 4, 2), [(0, 0), (6, 0), (6, 1), (1, 1), (1, 6), (0, 6)]):
         x, y = middle(points)
         assert math.isfinite(x) and min(x, y) > 0.3
+
+
+def test_the_floor_above_shows_from_below_where_it_hangs_over():
+    layout = draw(*HOUSE)
+    plain = covered(build_parts(layout, BuildingParams())["Floor"], up=False)
+    floor = build_parts(layout, BuildingParams(), around=Around(below=[box(0, 0, 4, 5)]))["Floor"]
+    assert plain == 0
+    # From the middle of the wall below to the outside.
+    assert covered(floor, up=False) == pytest.approx((3 + 0.1) * 5.2)
+    assert min(v[2] for v in floor.vertices) == pytest.approx(-0.15)
+    whole = build_parts(layout, BuildingParams(), around=Around(below=[box(0, 0, 7, 5)]))["Floor"]
+    assert covered(whole, up=False) == 0
+    ring = build_parts(layout, BuildingParams(), around=Around(below=[box(1, 1, 6, 4)]))["Floor"]
+    assert covered(ring, up=False) == pytest.approx(7.2 * 5.2 - 5 * 3)
+
+
+def test_stairs_leave_an_opening():
+    layout = draw(*HOUSE)
+    hole = box(1, 1, 2, 3)
+    parts = build_parts(layout, BuildingParams(), around=Around(
+        below=[r.centre for r in layout.rooms], floor_holes=[hole], ceiling_holes=[hole]))
+    assert covered(parts["Floor"]) == pytest.approx(6.6 * 4.8 - 2)
+    assert covered(parts["Ceiling"], up=False) == pytest.approx(6.6 * 4.8 - 2)
+    upright = [i for i in range(len(parts["Floor"].faces)) if abs(parts["Floor"].normal(i)[2]) < 0.1]
+    assert len(upright) == 4
+    hulls = build_collision(layout, BuildingParams(), around=Around(floor_holes=[hole]))["Floor"]
+    assert sum(covered(h) for h in hulls) == pytest.approx(6.6 * 4.8 - 2)
