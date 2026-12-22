@@ -7,9 +7,9 @@ import pytest
 from house_builder.building import build_collision, build_parts
 from house_builder.building_params import BASE_TRIMS, CROWN_TRIMS, MIDDLE_TRIMS, BuildingParams
 from house_builder.dimensions import format_length, measure_lines, plan_lines
+from house_builder.materials import PLASTER
 from house_builder.meshdata import dot, sub
 from house_builder.plan import Layout, Plan, area
-from test_geometry import polygon_area
 from test_plan import OUTLINES, SHAPES, SQUARE, draw
 
 
@@ -51,21 +51,21 @@ STYLES = {
 @pytest.mark.parametrize("style", STYLES)
 @pytest.mark.parametrize("name", PLANS)
 def test_faces_and_uvs_are_clean(name, style):
-    parts = build_parts(PLANS[name], STYLES[style])
+    parts = build_parts(Layout(PLANS[name]), STYLES[style])
     for mesh in parts.values():
         tiling, lightmap = mesh.tiling_uvs(2.0), mesh.lightmap_uvs()
         for i, face in enumerate(mesh.faces):
             assert len(set(face)) == len(face) > 2
             points, normal = mesh.points(i), mesh.normal(i)
             assert all(abs(dot(sub(p, points[0]), normal)) < 2e-3 for p in points)
-            assert polygon_area(tiling[i]) > 0 and polygon_area(lightmap[i]) > 0
+            assert area(tiling[i]) > 0 and area(lightmap[i]) > 0
             assert all(-1e-9 <= c <= 1 + 1e-9 for uv in lightmap[i] for c in uv)
 
 
 @pytest.mark.parametrize("name", PLANS)
 def test_walls_have_no_cracks(name):
     """Walls are only open underneath."""
-    mesh = build_parts(PLANS[name], BuildingParams())["Walls"]
+    mesh = build_parts(Layout(PLANS[name]), BuildingParams())["Walls"]
     edges = Counter(e for f in mesh.faces for e in zip(f, f[1:] + f[:1]))
     assert max(edges.values()) == 1
     for a, b in edges:
@@ -77,7 +77,7 @@ def test_walls_have_no_cracks(name):
 def test_wall_tops_cover_each_wall_once(name):
     """Compare with the area between the outlines, so corners neither overlap nor gape."""
     plan = PLANS[name]
-    mesh = build_parts(plan, BuildingParams())["Walls"]
+    mesh = build_parts(Layout(plan), BuildingParams())["Walls"]
     tops = sum(
         area([mesh.vertices[v][:2] for v in f]) for i, f in enumerate(mesh.faces)
         if mesh.normal(i)[2] > 0.9
@@ -88,7 +88,7 @@ def test_wall_tops_cover_each_wall_once(name):
 
 @pytest.mark.parametrize("name", PLANS)
 def test_collision_is_convex_and_closed(name):
-    pieces = build_collision(PLANS[name], BuildingParams())
+    pieces = build_collision(Layout(PLANS[name]), BuildingParams())
     assert len(pieces["Walls"]) == len(PLANS[name].walls)
     for mesh in [m for group in pieces.values() for m in group]:
         edges = [e for f in mesh.faces for e in zip(f, f[1:] + f[:1])]
@@ -103,7 +103,7 @@ def materials(mesh):
 
 
 def test_parts_of_a_simple_room():
-    parts = build_parts(draw(SQUARE), BuildingParams())
+    parts = build_parts(Layout(draw(SQUARE)), BuildingParams())
     assert list(parts) == ["Walls", "Floor", "Ceiling", "Roof", "Trim"]
     assert materials(parts["Walls"]) == {"Wall", "Plaster"}
     assert {v[2] for v in parts["Floor"].vertices} == {0.0}
@@ -118,20 +118,20 @@ def test_parts_of_a_simple_room():
 
 
 def test_open_walls_get_no_room():
-    assert list(build_parts(PLANS["one_wall"], BuildingParams())) == ["Walls"]
+    assert list(build_parts(Layout(PLANS["one_wall"]), BuildingParams())) == ["Walls"]
 
 
 def test_everything_can_be_turned_off():
     bare = BuildingParams(floor=False, ceiling=False, roof="NONE", base_trim="NONE",
                           middle_trim="NONE", crown_trim="NONE")
-    parts = build_parts(draw(SQUARE), bare)
+    parts = build_parts(Layout(draw(SQUARE)), bare)
     assert list(parts) == ["Walls"]
     assert min(v[2] for v in parts["Walls"].vertices) == 0
-    assert "Floor" not in build_collision(draw(SQUARE), bare)
+    assert "Floor" not in build_collision(Layout(draw(SQUARE)), bare)
 
 
 def test_a_room_in_a_room_shares_floor_and_roof():
-    parts = build_parts(PLANS["partitions"], BuildingParams())
+    parts = build_parts(Layout(PLANS["partitions"]), BuildingParams())
     assert len(parts["Floor"].faces) == len(parts["Ceiling"].faces) == 3
     roof = [f for i, f in enumerate(parts["Roof"].faces) if parts["Roof"].normal(i)[2] < -0.9]
     assert len(roof) == 4  # One soffit around one outline.
@@ -143,7 +143,7 @@ def test_a_room_in_a_room_shares_floor_and_roof():
 
 def test_low_walls_get_no_crown():
     plan = PLANS["partitions"]
-    trim = build_parts(plan, BuildingParams())["Trim"]
+    trim = build_parts(Layout(plan), BuildingParams())["Trim"]
     near = [z for x, y, z in trim.vertices if 0.5 < x < 2.2 and 3.8 < y < 4.2]
     assert near and max(near) < 1.0
 
@@ -155,7 +155,7 @@ def test_every_trim_builds(field, choices):
     counts = []
     for key, _, _ in choices:
         params = replace(BuildingParams(), **{field: key})
-        counts.append(build_parts(draw(SHAPES["ell"]), params)["Trim"].triangle_count)
+        counts.append(build_parts(Layout(draw(SHAPES["ell"])), params)["Trim"].triangle_count)
     assert counts[0] == min(counts) and len(set(counts)) == len(counts)
 
 
@@ -178,3 +178,21 @@ def test_measurements_go_outside():
     points = [p for line in lines for p in line]
     assert not any(0.1 < x < 3.9 and 0.1 < y < 3.9 for x, y in points)
     assert max(math.dist(p, (2, 2)) for p in points) < 4
+
+
+def test_ceiling_and_crown_carry_on_above_a_low_wall():
+    plan = draw(SQUARE)
+    whole = build_parts(Layout(plan), BuildingParams())
+    plan.add_wall((2, 0), (2, 1.5), 1.1, 0.12)
+    parts = build_parts(Layout(plan), BuildingParams())
+    assert parts["Ceiling"].faces == whole["Ceiling"].faces
+    assert parts["Ceiling"].vertices == whole["Ceiling"].vertices
+    # Seen from inside, the wall is flat from the low wall's top up.
+    walls = parts["Walls"]
+    high = [
+        walls.points(i) for i in range(len(walls.faces))
+        if walls.materials[i] == PLASTER and abs(walls.normal(i)[2]) < 0.1
+        and max(p[2] for p in walls.points(i)) > 1.2
+    ]
+    near = [p for points in high for p in points if abs(p[0] - 2) < 0.1]
+    assert near and all(p[1] > 0.07 for p in near)

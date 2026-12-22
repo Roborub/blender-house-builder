@@ -1,7 +1,7 @@
 import pytest
 
-from house_builder.plan import Plan
-from house_builder.snapping import nearest_wall, snap
+from house_builder.plan import Plan, nearest_wall
+from house_builder.snapping import snap
 from test_plan import SQUARE, draw
 
 REACH = 0.2

@@ -80,6 +80,21 @@ def grow(points: list[Point], distance: float) -> list[Point]:
     return list(points)
 
 
+def clip(polygon: list[Point], p: Point, normal: Point) -> list[Point]:
+    """The part of a convex polygon on the side of ``p`` that ``normal`` points to."""
+    result = []
+    for a, b in zip(polygon, polygon[1:] + polygon[:1]):
+        da = (a[0] - p[0]) * normal[0] + (a[1] - p[1]) * normal[1]
+        db = (b[0] - p[0]) * normal[0] + (b[1] - p[1]) * normal[1]
+        if da >= 0:
+            result.append(a)
+        if (da > 0 > db) or (da < 0 < db):
+            t = da / (da - db)
+            result.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+    result = [q for i, q in enumerate(result) if math.dist(q, result[i - 1]) > 1e-6]
+    return result if len(result) > 2 and area(result) > 1e-5 else []
+
+
 def convex_hull(points: list[Point]) -> list[Point]:
     ordered = sorted(set(points))
 

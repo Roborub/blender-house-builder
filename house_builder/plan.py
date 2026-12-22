@@ -145,12 +145,27 @@ class Plan:
         return new
 
 
+def nearest_wall(plan: Plan, cursor: Point, reach: float) -> int | None:
+    """The index of the closest wall within ``reach``."""
+    found = []
+    for i, w in enumerate(plan.walls):
+        a, b = plan.ends(w)
+        along, away = segment_position(cursor, a, b)
+        if away < max(reach, w.thickness / 2) and 0 <= along <= math.dist(a, b):
+            found.append((away, i))
+    return min(found)[1] if found else None
+
+
 @dataclass(frozen=True)
 class OutlineEdge:
-    """One straight piece of a wall surface, from ``start`` to the next edge's start."""
+    """One straight piece of a wall surface, from ``start`` to the next edge's start.
+
+    ``side`` is the wall side it runs along. Ends of walls have none.
+    """
 
     start: Point
     height: float
+    side: tuple[int, int] | None = None
 
 
 @dataclass
@@ -293,7 +308,7 @@ class Layout:
                 height = self.plan.walls[s[0]].height
                 back = (s[0], 1 - s[1])
                 following = self.before[back]
-                outline.append(OutlineEdge(self.left[s], height))
+                outline.append(OutlineEdge(self.left[s], height, s))
                 if following in self.gap_owner:
                     owner = self.plan.walls[self.gap_owner[following][0]]
                     outline.append(OutlineEdge(self.right[back], owner.height))

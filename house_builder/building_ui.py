@@ -1,28 +1,28 @@
-"""The Floor Plan panel: wall tool, building settings and export."""
+"""The panels for walls, rooms and export."""
 
 from __future__ import annotations
 
 from dataclasses import fields
 
 import bpy
-from bpy.props import BoolProperty, FloatProperty, PointerProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 
-from . import overlay
+from . import opening_ui, overlay
 from .building_params import BuildingParams, WallSettings
-from .draw_tool import HOUSE_OT_draw_walls, is_drawing
+from .draw_tool import HOUSE_OT_draw_walls
 from .drawn import (
-    COVERS,
     HEIGHT,
-    PART_KEY,
     THICKNESS,
     find_building,
-    house_objects,
-    is_paused,
     plan_object,
     rebuild,
+    show_covers,
 )
-from .export import export_building
+from .export import ENGINES, export_building
+from .meshes import with_role
 from .properties import blender_property, read_params
+from .state import is_paused
+from .viewport_tool import is_tool_running
 
 
 def _redraw(self, context):
@@ -46,10 +46,8 @@ def _restyle(self, context):
 
 def _show_roof(self, context):
     building = find_building(self.id_data) if isinstance(self.id_data, bpy.types.Object) else None
-    if building and not is_drawing(context):
-        for obj in house_objects(building, "PART"):
-            if obj[PART_KEY] in COVERS:
-                obj.hide_viewport = not self.show_roof
+    if building:
+        show_covers(building)
 
 
 class HouseWallSettings(bpy.types.PropertyGroup):
@@ -90,12 +88,22 @@ class HouseBuildingSettings(bpy.types.PropertyGroup):
         return read_params(BuildingParams, self)
 
 
+class HouseExportSettings(bpy.types.PropertyGroup):
+    __annotations__ = {
+        "engine": EnumProperty(name="Engine", items=ENGINES),
+        "directory": StringProperty(
+            name="Folder", description="Folder for exported files", default="//exports",
+            subtype="DIR_PATH",
+        ),
+    }
+
+
 class _BuildingOperator:
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
     def poll(cls, context):
-        return find_building(context.active_object) is not None and not is_drawing(context)
+        return find_building(context.active_object) is not None and not is_tool_running(context)
 
     def execute(self, context):
         try:
@@ -169,8 +177,8 @@ class HOUSE_OT_export_building(_BuildingOperator, bpy.types.Operator):
         settings = context.scene.house_builder
         if settings.directory.startswith("//") and not bpy.data.filepath:
             raise ValueError("Save the .blend file first, or choose a full export folder")
-        paths = export_building(building, bpy.path.abspath(settings.directory), settings.engine)
-        self.report({"INFO"}, "Exported " + ", ".join(p.name for p in paths))
+        path = export_building(building, bpy.path.abspath(settings.directory), settings.engine)
+        self.report({"INFO"}, f"Exported {path.name}")
 
 
 class HOUSE_PT_floor_plan(bpy.types.Panel):
@@ -222,7 +230,7 @@ class HOUSE_PT_building(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "House"
-    bl_order = 1
+    bl_order = 2
 
     def draw(self, context):
         layout = self.layout
@@ -257,7 +265,8 @@ class HOUSE_PT_building(bpy.types.Panel):
             box = layout.box()
             triangles = sum(
                 len(p.vertices) - 2
-                for o in house_objects(building, "PART") for p in o.data.polygons
+                for role in ("PART", "OPENING", "LEAF")
+                for o in with_role(building, role) for p in o.data.polygons
             )
             box.label(text=f"{triangles} triangles")
             box.prop(context.scene.house_builder, "engine")
@@ -268,6 +277,7 @@ class HOUSE_PT_building(bpy.types.Panel):
 CLASSES = (
     HouseWallSettings,
     HouseBuildingSettings,
+    HouseExportSettings,
     HOUSE_OT_draw_walls,
     HOUSE_OT_edit_plan,
     HOUSE_OT_resize_walls,
@@ -283,11 +293,15 @@ def register():
     bpy.types.Scene.house_builder_wall = PointerProperty(type=HouseWallSettings)
     bpy.types.Scene.house_builder_new = PointerProperty(type=HouseBuildingSettings)
     bpy.types.Object.house_builder = PointerProperty(type=HouseBuildingSettings)
+    bpy.types.Scene.house_builder = PointerProperty(type=HouseExportSettings)
+    opening_ui.register()
     overlay.register()
 
 
 def unregister():
     overlay.unregister()
+    opening_ui.unregister()
+    del bpy.types.Scene.house_builder
     del bpy.types.Object.house_builder
     del bpy.types.Scene.house_builder_new
     del bpy.types.Scene.house_builder_wall

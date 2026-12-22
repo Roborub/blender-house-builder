@@ -7,19 +7,44 @@ bpy = pytest.importorskip("bpy")
 import bmesh  # noqa: E402
 from mathutils import Matrix  # noqa: E402
 
-from house_builder.builder import house_objects  # noqa: E402
+import house_builder  # noqa: E402
+from house_builder import icons, opening_objects, opening_ui  # noqa: E402
 from house_builder.drawn import (  # noqa: E402
     find_building, new_building, plan_object, read_plan, rebuild, remove_building,
 )
 from house_builder.export import export_building  # noqa: E402
-from test_blender import addon, empty_scene, names, world_size  # noqa: E402, F401
+from house_builder.meshes import with_role  # noqa: E402
+from house_builder.opening_params import DESIGNS, DOOR, WINDOW, design  # noqa: E402
+from house_builder.openings import Opening  # noqa: E402
 from test_plan import ELL, SQUARE, draw  # noqa: E402
 
 PARTS = ["Building_Ceiling", "Building_Floor", "Building_Roof", "Building_Trim", "Building_Walls"]
 
 
 @pytest.fixture
-def building(addon):  # noqa: F811
+def addon():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    house_builder.register()
+    yield
+    house_builder.unregister()
+
+
+def names(objects):
+    return sorted(o.name for o in objects)
+
+
+def world_size(obj):
+    points = [obj.matrix_world @ v.co for v in obj.data.vertices]
+    return [max(p[i] for p in points) - min(p[i] for p in points) for i in range(3)]
+
+
+def world_box(obj):
+    points = [obj.matrix_world @ v.co for v in obj.data.vertices]
+    return [f(p[i] for p in points) for f in (min, max) for i in range(3)]
+
+
+@pytest.fixture
+def building(addon):
     collection = new_building(Matrix.Translation((5, 3, 0)))
     rebuild(collection, draw(SQUARE))
     bpy.context.view_layer.objects.active = plan_object(collection)
@@ -29,12 +54,12 @@ def building(addon):  # noqa: F811
 
 
 def parts(collection):
-    return {o["house_builder_part"]: o for o in house_objects(collection, "PART")}
+    return {o["house_builder_part"]: o for o in with_role(collection, "PART")}
 
 
 def test_building_objects(building):
-    assert names(house_objects(building, "PART")) == PARTS
-    assert len(house_objects(building, "COLLISION")) == 5
+    assert names(with_role(building, "PART")) == PARTS
+    assert len(with_role(building, "COLLISION")) == 5
     for obj in building.objects:
         assert not obj.data.validate(verbose=True)
     walls = parts(building)["Walls"]
@@ -132,15 +157,15 @@ def test_export_round_trip(building, tmp_path, engine):
     source = plan_object(building)
     source.house_builder.show_roof = False
     before = [(o.name, o.hide_viewport, o.matrix_basis.copy()) for o in building.objects]
-    paths = export_building(building, tmp_path, engine)
+    path = export_building(building, tmp_path, engine)
     assert before == [(o.name, o.hide_viewport, o.matrix_basis) for o in building.objects]
-    assert [p.name for p in paths] == ["Building.glb" if engine == "GLTF" else "Building.fbx"]
+    assert path.name == ("Building.glb" if engine == "GLTF" else "Building.fbx")
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if engine == "GLTF":
-        bpy.ops.import_scene.gltf(filepath=str(paths[0]))
+        bpy.ops.import_scene.gltf(filepath=str(path))
     else:
-        bpy.ops.import_scene.fbx(filepath=str(paths[0]))
+        bpy.ops.import_scene.fbx(filepath=str(path))
     meshes = names(o for o in bpy.data.objects if o.type == "MESH")
     hulls = [f"Building_Collision_{i:02d}" for i in range(5)]
     if engine == "UNREAL":
@@ -156,4 +181,169 @@ def test_export_button(building, tmp_path):
     bpy.context.scene.house_builder.directory = str(tmp_path)
     assert bpy.ops.house_builder.export_building() == {"FINISHED"}
     assert (tmp_path / "Building.fbx").exists()
-    assert not bpy.ops.house_builder.update.poll()  # Not a generated house.
+
+
+# Doors and windows
+
+
+def add(collection, kind, name, point, front):
+    obj = opening_objects.create(
+        collection, plan_object(collection), Opening(design(kind, name), point, front), name
+    )
+    rebuild(collection)
+    bpy.context.view_layer.update()
+    return obj
+
+
+@pytest.fixture
+def window(building):
+    return add(building, WINDOW, "COTTAGE", (2, 0), (0, -1))
+
+
+@pytest.fixture
+def door(building):
+    return add(building, DOOR, "SIX_PANEL", (4, 1.5), (1, 0))
+
+
+def wall_faces(building):
+    return len(parts(building)["Walls"].data.polygons)
+
+
+def test_a_window_sits_in_its_hole(building):
+    before = wall_faces(building)
+    window = add(building, WINDOW, "COTTAGE", (2, 0), (0, -1))
+    assert wall_faces(building) > before
+    x0, y0, z0, x1, y1, z1 = world_box(window)
+    assert ((x0 + x1) / 2, (z0 + z1) / 2) == pytest.approx((7, 1.5), abs=0.05)
+    assert y0 < 3 - 0.075 and y1 > 3 + 0.075  # Trim stands out on both sides.
+    assert [l.name for l in window.data.uv_layers] == ["UVMap", "Lightmap"]
+    assert not window[opening_objects.PROBLEM_KEY]
+    for obj in building.objects:
+        assert not obj.data.validate(verbose=True)
+    bpy.context.view_layer.objects.active = window
+    assert bpy.ops.house_builder.remove_opening() == {"FINISHED"}
+    assert wall_faces(building) == before
+    assert len(bpy.data.meshes) == len(building.objects)
+
+
+def test_doors_turn_on_their_hinges(building, door):
+    leaf, = opening_objects.leaves_of(door)
+    bpy.context.view_layer.update()
+    closed = world_box(leaf)
+    door.house_builder_door.open_angle = 90
+    bpy.context.view_layer.update()
+    leaf, = opening_objects.leaves_of(door)
+    opened = world_box(leaf)
+    assert closed[4] - closed[1] == pytest.approx(opened[3] - opened[0], abs=0.02)
+    door.house_builder_door.leaves = 2
+    assert len(opening_objects.leaves_of(door)) == 2
+    door.house_builder_door.face = "NONE"
+    assert opening_objects.leaves_of(door) == []
+    assert opening_objects.find_opening(door) == door
+
+
+def test_window_settings_apply_at_once(building, window):
+    settings = window.house_builder_window
+    settings.width = 1.6
+    assert max(v.co.x for v in window.data.vertices) > 0.8
+    settings.bottom = 0.5
+    assert window.location.z == pytest.approx(0.5)
+    settings.position = 1.2
+    assert tuple(window.location.xy) == pytest.approx((1.2, 0))
+    settings.design = "ROUND"
+    assert settings.shape == "ROUND" and settings.bottom == pytest.approx(0.5)
+    faces = wall_faces(building)
+    settings.height = 5
+    assert "taller" in window[opening_objects.PROBLEM_KEY] and wall_faces(building) < faces
+
+
+def test_overlapping_windows_leave_the_older_hole(building, window):
+    second = add(building, WINDOW, "PICTURE", (2.4, 0), (0, -1))
+    assert second[opening_objects.PROBLEM_KEY] and not window[opening_objects.PROBLEM_KEY]
+    window.house_builder_window.bar_width = 0.03  # Now that one is being changed.
+    assert window[opening_objects.PROBLEM_KEY] and not second[opening_objects.PROBLEM_KEY]
+
+
+def test_openings_follow_edited_walls(building, window, door):
+    bpy.ops.house_builder.edit_plan()
+    source = plan_object(building)
+    bm = bmesh.from_edit_mesh(source.data)
+    for v in bm.verts:
+        v.co.y += -2 if v.co.y < 1 else 0
+        v.co.x += 2 if v.co.x > 3 else 0
+    window.house_builder_window.width = 1.0  # A change in the middle of the edit.
+    bpy.ops.house_builder.edit_plan()
+    assert tuple(window.location.xy) == pytest.approx((3, -2))
+    assert door.location.x == pytest.approx(6)
+    assert not window[opening_objects.PROBLEM_KEY] and not door[opening_objects.PROBLEM_KEY]
+
+    bpy.ops.house_builder.edit_plan()
+    bm = bmesh.from_edit_mesh(source.data)
+    bm.edges.remove(next(e for e in bm.edges if all(v.co.y < 0 for v in e.verts)))
+    bpy.ops.house_builder.edit_plan()
+    assert opening_objects.objects_of(building) == [door]
+
+
+def test_turning_a_door_around(building, door):
+    bpy.context.view_layer.objects.active = opening_objects.leaves_of(door)[0]
+    before = opening_objects.read(door).front
+    bpy.ops.house_builder.flip_opening()
+    after = opening_objects.read(door).front
+    assert before == pytest.approx((1, 0), abs=1e-6) and after == pytest.approx((-1, 0), abs=1e-6)
+
+
+@pytest.mark.parametrize("part", ["window", "leaf"])
+def test_deleting_by_hand_closes_the_wall(building, window, door, part):
+    faces = wall_faces(building)
+    obj = window if part == "window" else opening_objects.leaves_of(door)[0]
+    left = door if part == "window" else window
+    bpy.data.objects.remove(obj)
+    opening_ui.close_holes()
+    assert wall_faces(building) < faces
+    assert opening_objects.objects_of(building) == [left]
+    opening_ui.close_holes()
+
+
+def test_snapshots_bring_openings_back(building, window, door):
+    saved = opening_objects.snapshot(building)
+    faces = wall_faces(building)
+    window.house_builder_window.design = "ARCHED"
+    opening_objects.delete(door)
+    opening_objects.restore(building, plan_object(building), saved)
+    rebuild(building)
+    assert opening_objects.snapshot(building) == saved and wall_faces(building) == faces
+
+
+def test_drafts_end_up_like_full_builds(building, window):
+    window.house_builder_window.width = 1.1
+    full = [len(o.data.vertices) for o in with_role(building, "")]
+    rebuild(building, draft=True)
+    assert not window.data.uv_layers
+    rebuild(building)
+    assert len(window.data.uv_layers) == 2
+    assert full == [len(o.data.vertices) for o in with_role(building, "")]
+
+
+@pytest.mark.parametrize("engine", ["UNITY", "UNREAL", "GLTF"])
+def test_exported_doors_stay_in_place(building, window, door, tmp_path, engine):
+    door.house_builder_door.open_angle = 30
+    bpy.context.view_layer.update()
+    exported = [window, door, *opening_objects.leaves_of(door)]
+    expected = {
+        o.name: [v - s for v, s in zip(world_box(o), (5, 3, 0) * 2)] for o in exported
+    }
+    path = export_building(building, tmp_path, engine)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    if engine == "GLTF":
+        bpy.ops.import_scene.gltf(filepath=str(path))
+    else:
+        bpy.ops.import_scene.fbx(filepath=str(path))
+    bpy.context.view_layer.update()
+    for name, box in expected.items():
+        assert world_box(bpy.data.objects[name]) == pytest.approx(box, abs=1e-3), name
+
+
+@pytest.mark.parametrize("kind", [DOOR, WINDOW])
+def test_design_pictures_differ(kind):
+    pictures = [icons.picture(p, 48).tobytes() for _, _, _, p in DESIGNS[kind]]
+    assert len(set(pictures)) == len(pictures)

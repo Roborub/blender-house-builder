@@ -6,47 +6,43 @@ own Edit Mode. The other objects are generated from it and follow it around.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from dataclasses import fields
 
 import bmesh
 import bpy
 
-from .builder import ROLE_KEY, add_surface, house_objects, new_mesh
+from . import opening_objects as openings
 from .building import PARTS, build_collision, build_parts
 from .building_params import BuildingParams, WallSettings
-from .plan import Plan, Wall
+from .meshes import ROLE_KEY, add_surface, new_mesh, remove, smooth, swap_mesh, with_role
+from .openings import place
+from .plan import Layout, Plan, Wall
+from .state import paused
 
 PART_KEY = "house_builder_part"
 HEIGHT, THICKNESS = "wall_height", "wall_thickness"
 COVERS = ("Ceiling", "Roof")  # What hides the rooms from above.
-SMOOTH_ANGLE = 0.6  # Radians. Keeps the curves of the trim round and its corners sharp.
+
+_open: set[str] = set()  # Buildings without their top, while a tool is at work.
 
 
-_paused = False
-_open: set[str] = set()  # Buildings without their top, while the wall tool is at work.
-
-
-def keep_open(name: str | None) -> None:
-    """Leave the roof and ceiling off this building until another call changes it."""
+def keep_open(names) -> None:
+    """Leave the roof and ceiling off only these buildings until the next call."""
+    changed = _open.symmetric_difference(names)
     _open.clear()
-    if name:
-        _open.add(name)
+    _open.update(names)
+    for name in changed:
+        collection = bpy.data.collections.get(name)
+        if collection and plan_object(collection):
+            show_covers(collection)
 
 
-@contextmanager
-def paused():
-    """Stop changed settings from rebuilding their building."""
-    global _paused
-    before, _paused = _paused, True
-    try:
-        yield
-    finally:
-        _paused = before
-
-
-def is_paused() -> bool:
-    return _paused
+def show_covers(collection) -> None:
+    """Show or hide the roof and ceiling, as the settings and tools want."""
+    hide = collection.name in _open or not plan_object(collection).house_builder.show_roof
+    for obj in with_role(collection, "PART"):
+        if obj[PART_KEY] in COVERS:
+            obj.hide_viewport = hide
 
 
 def find_building(obj) -> bpy.types.Collection | None:
@@ -83,10 +79,7 @@ def new_building(matrix, name="Building") -> bpy.types.Collection:
 
 def remove_building(collection) -> None:
     for obj in list(collection.objects):
-        mesh = obj.data
-        bpy.data.objects.remove(obj)
-        if mesh and mesh.users == 0:
-            bpy.data.meshes.remove(mesh)
+        remove(obj)
     bpy.data.collections.remove(collection)
 
 
@@ -132,38 +125,56 @@ def write_plan(obj, plan: Plan) -> None:
                         (THICKNESS, [w.thickness for w in plan.walls])):
         attribute = mesh.attributes.get(key) or mesh.attributes.new(key, "FLOAT", "EDGE")
         attribute.data.foreach_set("value", values)
+    openings.number_walls(mesh)
     mesh.update()
 
 
-def rebuild(collection, plan: Plan | None = None) -> None:
-    """Regenerate every part. Changes nothing if the plan can't be built."""
+def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
+    """Regenerate every part. Changes nothing if the plan can't be built.
+
+    Without ``plan`` the walls come from the plan object, and doors and windows follow
+    any walls that were moved there. A ``draft`` only refreshes what doors and windows
+    change, without UVs, for previews.
+    """
     source = plan_object(collection)
     settings = source.house_builder
+    follow = plan is None
     if plan is None:
         plan = read_plan(source, bpy.context.scene.house_builder_wall.read())
     params = settings.read()
-    parts = build_parts(plan, params)
-    hulls = build_collision(plan, params)
+    layout = Layout(plan)
+    objects = openings.objects_of(collection)
+    items = [openings.read(o) for o in objects]
+    if follow:
+        items = openings.follow_walls(source, objects, items)
+    placed = place(layout, items)
+    cuts = [p for p in placed if p]
+    parts = build_parts(layout, params, cuts)
     if source.mode != "EDIT":
         write_plan(source, plan)
 
-    old = {o[PART_KEY]: o for o in house_objects(collection, "PART")}
+    old = {o[PART_KEY]: o for o in with_role(collection, "PART")}
     for name in PARTS:
         obj = old.pop(name, None)
+        if draft and name not in {"Walls", "Trim"}:
+            continue
         if name not in parts:
             if obj:
-                _remove(obj)
+                remove(obj)
             continue
         mesh = new_mesh(f"{collection.name}_{name}", parts[name])
-        add_surface(mesh, parts[name], params.texture_size)
+        add_surface(mesh, parts[name], params.texture_size, uvs=not draft)
         if name == "Trim":
-            mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
-            mesh.set_sharp_from_angle(angle=SMOOTH_ANGLE)
+            smooth(mesh)
         obj = _place(collection, source, obj, mesh, f"PART_{PARTS.index(name)}", name)
         if name in COVERS:
             obj.hide_viewport = collection.name in _open or not settings.show_roof
-    for obj in house_objects(collection, "COLLISION"):
-        _remove(obj)
+    openings.sync(collection, source, layout, objects, placed, params.texture_size, draft)
+    if draft:
+        return
+    for obj in with_role(collection, "COLLISION"):
+        remove(obj)
+    hulls = build_collision(layout, params, cuts)
     pieces = [(name, piece) for name, group in hulls.items() for piece in group]
     for i, (name, piece) in enumerate(pieces):
         mesh = new_mesh(f"{collection.name}_Collision_{i:02d}", piece)
@@ -174,24 +185,11 @@ def rebuild(collection, plan: Plan | None = None) -> None:
 
 def _place(collection, source, obj, mesh, role, part):
     """Give a part its new mesh, keeping the object if there already is one."""
-    name = mesh.name
     if obj is None:
-        obj = bpy.data.objects.new(name, mesh)
+        obj = bpy.data.objects.new(mesh.name, mesh)
         obj[ROLE_KEY], obj[PART_KEY] = role, part
         obj.parent = source
         collection.objects.link(obj)
         return obj
-    old = obj.data
-    obj.data = mesh
-    if old.users == 0:
-        wanted = old.name
-        bpy.data.meshes.remove(old)
-        mesh.name = wanted
+    swap_mesh(obj, mesh)
     return obj
-
-
-def _remove(obj):
-    mesh = obj.data
-    bpy.data.objects.remove(obj)
-    if mesh.users == 0:
-        bpy.data.meshes.remove(mesh)

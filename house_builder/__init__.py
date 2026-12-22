@@ -1,13 +1,13 @@
-"""House Builder: a Blender add-on that generates game-ready houses."""
+"""House Builder: a Blender add-on for drawing game-ready buildings."""
 
 
 def register():
-    from . import ui
+    from . import building_ui
 
-    ui.register()
+    building_ui.register()
 
 
 def unregister():
-    from . import ui
+    from . import building_ui
 
-    ui.unregister()
+    building_ui.unregister()

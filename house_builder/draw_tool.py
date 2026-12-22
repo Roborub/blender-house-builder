@@ -5,7 +5,6 @@
 import math
 
 import bpy
-from bpy_extras import view3d_utils
 from mathutils import Matrix, Vector
 
 from .dimensions import GAP, format_length, measure_lines
@@ -19,13 +18,14 @@ from .drawn import (
     remove_building,
 )
 from .overlay import draw_lines, is_imperial, lift, screen_right
-from .plan import Plan
-from .snapping import nearest_wall, snap
+from .opening_objects import restore, snapshot
+from .plan import Plan, nearest_wall
+from .snapping import snap
+from .viewport_tool import NAVIGATION, REACH_PIXELS, ViewportTool, is_tool_running
 
 GHOST = (0.45, 0.8, 1.0, 1.0)
 CLOSE = (0.4, 1.0, 0.45, 1.0)
 ERASE = (1.0, 0.3, 0.25, 1.0)
-REACH_PIXELS = 14
 DRAG_PIXELS = 12
 DIGITS = {
     **{name: str(i) for i, name in enumerate(
@@ -33,15 +33,9 @@ DIGITS = {
     **{f"NUMPAD_{i}": str(i) for i in range(10)},
     "PERIOD": ".", "NUMPAD_PERIOD": ".", "COMMA": ".",
 }
-NAVIGATION = {
-    "MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "WHEELINMOUSE", "WHEELOUTMOUSE",
-    "TRACKPADPAN", "TRACKPADZOOM", "MOUSEROTATE", "MOUSESMARTZOOM", "HOME", "TIMER",
-    "NDOF_MOTION", "INBETWEEN_MOUSEMOVE", "WINDOW_DEACTIVATE",
-    *(f"NUMPAD_{i}" for i in range(10)), "NUMPAD_PERIOD",
-}
 
 
-class HOUSE_OT_draw_walls(bpy.types.Operator):
+class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
     bl_idname = "house_builder.draw_walls"
     bl_label = "Draw Walls"
     bl_description = "Click in the viewport to draw walls. Closed rooms get a floor and roof"
@@ -56,36 +50,31 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
         name="New Building", description="Start a new building", options={"SKIP_SAVE"}
     )
 
-    active = None  # The running tool, if any.
-
-    @classmethod
-    def poll(cls, context):
-        return context.area is not None and context.area.type == "VIEW_3D"
-
     def invoke(self, context, event):
-        if is_drawing(context):  # The panel's buttons switch the running tool.
-            HOUSE_OT_draw_walls.active.switch(context, self.mode, self.new)
+        running = ViewportTool.active
+        if is_tool_running(context) and isinstance(running, HOUSE_OT_draw_walls):
+            running.switch(context, self.mode, self.new)  # Pressed again in the panel.
             return {"CANCELLED"}
+        self.make_way(context)
         if context.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
         building = None if self.new else find_building(context.active_object)
         # Names, because undo can replace every Blender object behind our back.
         self.building = building.name if building else None
-        self.area = context.area
         self.plan = Plan()
         self.frame = Matrix.Identity(4)
         if building:
             source = plan_object(building)
             self.frame = source.matrix_world.copy()
             self.plan = read_plan(source, self.settings(context).read())
-            keep_open(building.name)
+            keep_open([building.name])
             try:
                 rebuild(building, self.plan)
             except ValueError as error:
-                keep_open(None)
+                keep_open([])
                 self.report({"ERROR"}, str(error))
                 return {"CANCELLED"}
-        self.history: list[tuple[Plan, tuple | None]] = []
+        self.history = []  # Plan, start point, and doors and windows.
         self.start = None
         self.pressed = None
         self.typed = ""
@@ -94,13 +83,8 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
         self.target = None
         self.erasing = None
         self.changed = False
+        self.begin(context)
         self.aim(context, event)
-        self.handle = bpy.types.SpaceView3D.draw_handler_add(
-            self.draw_preview, (), "WINDOW", "POST_VIEW"
-        )
-        context.window.cursor_modal_set("CROSSHAIR")
-        context.window_manager.modal_handler_add(self)
-        HOUSE_OT_draw_walls.active = self
         self.show_status(context)
         return {"RUNNING_MODAL"}
 
@@ -119,7 +103,7 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
 
     # Events
 
-    def modal(self, context, event):
+    def handle_event(self, context, event):
         if self.building and self.building not in bpy.data.collections:
             return self.finish(context)
         if event.type == "Z" and (event.ctrl or event.oskey):
@@ -172,35 +156,13 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
             settings.show_measurements = not settings.show_measurements
         return self.keep_going(context)
 
-    def keep_going(self, context):
-        self.show_status(context)
-        self.area.tag_redraw()
-        return {"RUNNING_MODAL"}
-
-    def region_under(self, event):
-        """The viewport region under the mouse, or None over anything else."""
-        found = None
-        for region in self.area.regions:
-            inside = (0 <= event.mouse_x - region.x < region.width
-                      and 0 <= event.mouse_y - region.y < region.height)
-            if not inside or region.width <= 1 or region.height <= 1:
-                continue
-            if region.type == "WINDOW":
-                found = region
-            elif region.type in {"UI", "TOOLS", "HEADER", "TOOL_HEADER", "ASSET_SHELF"}:
-                return None
-        return found
-
     def aim(self, context, event):
         """Update the point that a click would place."""
-        region = next(r for r in self.area.regions if r.type == "WINDOW")
-        view = self.area.spaces.active.region_3d
-        pixel = (event.mouse_x - region.x, event.mouse_y - region.y)
         self.target = self.erasing = None
-        self.cursor = self.on_plan(region, view, pixel)
+        self.cursor = self.on_floor(event, self.frame)
         if self.cursor is None:
             return
-        beside = self.on_plan(region, view, (pixel[0] + REACH_PIXELS, pixel[1]))
+        beside = self.on_floor(event, self.frame, REACH_PIXELS)
         reach = math.dist(self.cursor, beside) if beside else 0.1
         if event.ctrl and self.start is None:
             self.erasing = nearest_wall(self.plan, self.cursor, reach)
@@ -212,19 +174,6 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
             settings.snap_angles and not event.shift and self.mode == "WALL",
         )
 
-    def on_plan(self, region, view, pixel):
-        origin = view3d_utils.region_2d_to_origin_3d(region, view, pixel)
-        ray = view3d_utils.region_2d_to_vector_3d(region, view, pixel)
-        inverse = self.frame.inverted()
-        origin, ray = inverse @ origin, inverse.to_3x3() @ ray
-        if abs(ray.z) < 1e-4:
-            return None
-        distance = -origin.z / ray.z
-        if distance < 0 and view.is_perspective:
-            return None  # Above the horizon.
-        p = origin + ray * distance
-        return (p.x, p.y)
-
     def click(self, context, event):
         self.pressed = None
         if self.erasing is not None:
@@ -235,7 +184,7 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
         elif self.target is None:
             return
         elif self.start is None:
-            self.begin(self.target.point)
+            self.start_at(self.target.point)
             self.pressed = (event.mouse_x, event.mouse_y)
         else:
             self.place(context)
@@ -249,7 +198,7 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
 
     # Walls
 
-    def begin(self, point):
+    def start_at(self, point):
         if self.building is None and not self.plan.walls:
             # The first point becomes the building's origin.
             self.frame = self.frame @ Matrix.Translation((*point, 0.0))
@@ -262,14 +211,19 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
         self.typed = ""
 
     def remember(self):
-        self.history.append((self.plan.copy(), self.start))
+        building = bpy.data.collections.get(self.building) if self.building else None
+        openings = snapshot(building) if building else []
+        self.history.append((self.plan.copy(), self.start, openings))
 
     def undo(self, context):
         if not self.history:
             self.stop_chain()
             return
         self.typed = ""
-        self.plan, self.start = self.history.pop()
+        self.plan, self.start, openings = self.history.pop()
+        building = bpy.data.collections.get(self.building)
+        if building:
+            restore(building, plan_object(building), openings)
         self.apply(context)
 
     def end_point(self):
@@ -326,7 +280,7 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
         for p, q in segments:
             self.plan.add_wall(p, q, settings.wall_height, settings.wall_thickness)
         if not self.apply(context):
-            self.plan, self.start = self.history.pop()
+            self.plan, self.start, _ = self.history.pop()
             return
         if connects:
             self.stop_chain()
@@ -341,7 +295,7 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
             if building is None:
                 building = new_building(self.frame)
                 self.building = building.name
-                keep_open(self.building)
+                keep_open([self.building])
             rebuild(building, self.plan)
         except ValueError as error:
             self.message = str(error)
@@ -352,7 +306,7 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
     # Ending
 
     def finish(self, context):
-        self.clean_up(context)
+        self.end(context)
         building = self.close_building()
         if building is None:
             return {"FINISHED"} if self.changed else {"CANCELLED"}
@@ -365,7 +319,7 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
 
     def close_building(self):
         """Put the roof on, or remove a building that has no walls left."""
-        keep_open(None)
+        keep_open([])
         building = bpy.data.collections.get(self.building) if self.building else None
         if building and not self.plan.walls:
             remove_building(building)
@@ -376,31 +330,18 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
 
     def cancel(self, context):
         """Blender is closing the window or loading another file."""
-        keep_open(None)
-        self.clean_up(context)
-
-    def clean_up(self, context):
-        HOUSE_OT_draw_walls.active = None
-        bpy.types.SpaceView3D.draw_handler_remove(self.handle, "WINDOW")
-        context.workspace.status_text_set(None)
-        self.area.header_text_set(None)
-        context.window.cursor_modal_restore()
-        self.area.tag_redraw()
+        keep_open([])
+        self.end(context)
 
     # Feedback
 
     def show_status(self, context):
-        def keys(header, _context):
-            layout = header.layout
-            for icon, text in (
-                ("MOUSE_LMB", "Place"), ("EVENT_RETURN", "Type a length, then Enter"),
-                ("EVENT_CTRL", "Click a wall to remove it"), ("EVENT_SHIFT", "No snapping"),
-                ("EVENT_R", "Room / wall"), ("EVENT_M", "Measurements"),
-                ("EVENT_ESC", "Stop, then finish"),
-            ):
-                layout.label(text=text, icon=icon)
-
-        context.workspace.status_text_set(keys)
+        self.set_keys(context, (
+            ("MOUSE_LMB", "Place"), ("EVENT_RETURN", "Type a length, then Enter"),
+            ("EVENT_CTRL", "Click a wall to remove it"), ("EVENT_SHIFT", "No snapping"),
+            ("EVENT_R", "Room / wall"), ("EVENT_M", "Measurements"),
+            ("EVENT_ESC", "Stop, then finish"),
+        ))
         parts = ["Draw Rooms" if self.mode == "ROOM" else "Draw Walls"]
         segments = self.segments()
         if self.typed:
@@ -461,11 +402,3 @@ class HOUSE_OT_draw_walls(bpy.types.Operator):
         for a, b in zip(ring, ring[1:] + ring[:1]):
             points += [(a, 0.01), (b, 0.01), (a, height), (b, height), (a, 0.01), (a, height)]
         return points
-
-
-def is_drawing(context) -> bool:
-    """Whether the tool is running. Asks Blender, in case it ended with an error."""
-    return HOUSE_OT_draw_walls.active is not None and any(
-        operator.bl_idname == "HOUSE_BUILDER_OT_draw_walls"
-        for window in context.window_manager.windows for operator in window.modal_operators
-    )
