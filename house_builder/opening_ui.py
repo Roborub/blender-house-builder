@@ -158,7 +158,7 @@ class HOUSE_PT_openings(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "House"
-    bl_order = 1
+    bl_order = 2
 
     def draw(self, context):
         layout = self.layout

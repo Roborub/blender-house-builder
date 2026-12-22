@@ -376,3 +376,46 @@ def test_curves_are_stored_with_the_plan(building, window):
     plan.curves = {i: 3.0 for i in plan.curves}
     rebuild(building, plan)
     assert "straight" in window[opening_objects.PROBLEM_KEY]
+
+
+def test_rooms_have_their_own_settings(building):
+    from house_builder import room_records
+
+    source = plan_object(building)
+    settings = source.house_builder
+    assert [r.name for r in settings.rooms] == ["Room 1"] and settings.room_scope == "ALL"
+    plan = read_plan(source)
+    plan.add_wall((0, 1.5), (4, 1.5), 2.7, 0.15)
+    settings.rooms[0].name = "Kitchen"
+    settings.base_trim = "BASEBOARD"
+    rebuild(building, plan)
+    assert [r.name for r in settings.rooms] == ["Kitchen", "Room 1"]
+    assert {r.base_trim for r in settings.rooms} == {"BASEBOARD"}
+
+    # Picking a room in the list turns to its settings. They change nothing else.
+    settings.active_room = 1
+    assert settings.room_scope == "ONE" and room_records.active(settings).name == "Room 1"
+    faces = len(parts(building)["Floor"].data.polygons)
+    settings.rooms[1].floor = False
+    assert len(parts(building)["Floor"].data.polygons) == faces - 1
+    settings.rooms[1].roof = "NONE"
+    small = world_size(parts(building)["Roof"])
+    assert settings.rooms[0].floor and settings.floor and settings.roof == "HIP"
+    settings.roof = "FLAT"
+    assert {r.roof for r in settings.rooms} == {"FLAT"}
+    assert max(world_size(parts(building)["Roof"])[:2]) > min(small[:2]) + 1
+
+    # They stay with their room when walls change, and also through Edit Points.
+    plan = read_plan(source)
+    plan.add_wall((10, 0), (12, 0), 2.7, 0.15)
+    rebuild(building, plan)
+    assert [(r.name, r.floor) for r in settings.rooms] == [("Kitchen", True), ("Room 1", False)]
+    middle = [sum(c) / 4 for c in zip(*room_records.outline(settings.rooms[1]))]
+    assert room_records.room_at(settings, middle) == 1
+    assert room_records.room_at(settings, (50, 50)) is None
+
+    # The room is gone when it opens up.
+    plan = draw(SQUARE)
+    plan.walls.pop()
+    rebuild(building, plan)
+    assert not settings.rooms and settings.room_scope == "ALL"

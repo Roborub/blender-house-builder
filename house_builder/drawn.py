@@ -13,6 +13,7 @@ import bmesh
 import bpy
 
 from . import opening_objects as openings
+from . import room_records
 from .building import PARTS, build_collision, build_parts
 from .building_params import BuildingParams, WallSettings
 from .meshes import SMOOTH_ANGLE, ROLE_KEY, add_surface, new_mesh, remove, smooth, swap_mesh, with_role
@@ -160,8 +161,11 @@ def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
         items = openings.follow_walls(source, objects, items)
     placed = place(layout, items)
     cuts = [p for p in placed if p]
-    shown = replace(params, roof="NONE", ceiling=False) if draft else params
-    parts = build_parts(layout, shown, cuts)
+    matches = room_records.match(settings, layout)
+    styles = room_records.styles(settings, matches, params)
+    if draft:
+        styles = [replace(s, roof="NONE", ceiling=False) for s in styles]
+    parts = build_parts(layout, params, cuts, styles)
     if source.mode != "EDIT":
         write_plan(source, plan)
 
@@ -187,9 +191,10 @@ def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
     openings.sync(collection, source, layout, objects, placed, params.texture_size, draft)
     if draft:
         return
+    room_records.write(settings, layout, matches)
     for obj in with_role(collection, "COLLISION"):
         remove(obj)
-    hulls = build_collision(layout, params, cuts)
+    hulls = build_collision(layout, params, cuts, styles)
     pieces = [(name, piece) for name, group in hulls.items() for piece in group]
     for i, (name, piece) in enumerate(pieces):
         mesh = new_mesh(f"{collection.name}_Collision_{i:02d}", piece)

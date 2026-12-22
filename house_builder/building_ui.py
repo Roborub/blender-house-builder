@@ -5,10 +5,13 @@ from __future__ import annotations
 from dataclasses import fields
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
+from bpy.props import (
+    BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty,
+    StringProperty,
+)
 
-from . import opening_ui, overlay
-from .building_params import BuildingParams, WallSettings
+from . import opening_ui, overlay, room_records
+from .building_params import ROOM_SETTINGS, BuildingParams, WallSettings
 from .draw_tool import HOUSE_OT_draw_walls
 from .edit_tool import MODES, HOUSE_OT_edit_walls
 from .drawn import (
@@ -21,8 +24,11 @@ from .drawn import (
 )
 from .export import ENGINES, export_building
 from .meshes import with_role
+from .overlay import is_imperial
+from .plan import area
 from .properties import blender_property, read_params
-from .state import is_paused
+from .room_tool import HOUSE_OT_pick_room
+from .state import is_paused, paused
 from .viewport_tool import is_tool_running, running_tool
 
 
@@ -43,6 +49,24 @@ def _restyle(self, context):
             rebuild(building)
         except ValueError as error:
             print(f"House Builder: {error}")
+
+
+def _restyle_rooms(name):
+    """Changing a setting for the whole building changes it for every room."""
+    def update(self, context):
+        if not is_paused():
+            with paused():
+                for room in self.rooms:
+                    setattr(room, name, getattr(self, name))
+        _restyle(self, context)
+
+    return update
+
+
+def _pick_room(self, context):
+    if not is_paused():
+        self.room_scope = "ONE"
+    _redraw(self, context)
 
 
 def _show_roof(self, context):
@@ -75,9 +99,33 @@ class HouseWallSettings(bpy.types.PropertyGroup):
         return read_params(WallSettings, self)
 
 
+class HouseRoom(bpy.types.PropertyGroup):
+    """A closed loop of walls. ``name`` is built in."""
+
+    __annotations__ = {
+        **{f.name: blender_property(f, update=_restyle) for f in fields(BuildingParams)
+           if f.name in ROOM_SETTINGS},
+        "shape": StringProperty(options={"HIDDEN"}),  # The outline, to recognise it by.
+    }
+
+
 class HouseBuildingSettings(bpy.types.PropertyGroup):
     __annotations__ = {
-        **{f.name: blender_property(f, update=_restyle) for f in fields(BuildingParams)},
+        **{f.name: blender_property(
+            f, update=_restyle_rooms(f.name) if f.name in ROOM_SETTINGS else _restyle)
+           for f in fields(BuildingParams)},
+        "rooms": CollectionProperty(type=HouseRoom),
+        "active_room": IntProperty(
+            name="Room", description="Click to highlight the room and change only its settings. "
+            "Double-click to rename it", update=_pick_room,
+        ),
+        "room_scope": EnumProperty(
+            name="Change",
+            items=(("ALL", "All Rooms", "The settings below change every room"),
+                   ("ONE", "Selected Room", "The settings below change only the room that is "
+                    "highlighted")),
+            update=_redraw,
+        ),
         "show_roof": BoolProperty(
             name="Show Roof",
             description="Turn off to hide the roof and ceiling. Exports include them either way",
@@ -233,12 +281,24 @@ class HOUSE_PT_floor_plan(bpy.types.Panel):
             )
 
 
+class HOUSE_UL_rooms(bpy.types.UIList):
+    def draw_item(self, _context, layout, data, item, _icon, _active, _name, index=0, _flag=0):
+        chosen = data.room_scope == "ONE" and index == data.active_room
+        layout.prop(item, "name", text="", emboss=False,
+                    icon="RADIOBUT_ON" if chosen else "RADIOBUT_OFF")
+        size = abs(area(room_records.outline(item)))
+        text = f"{size * 10.7639:.0f} sq ft" if is_imperial(bpy.context) else f"{size:.1f} m²"
+        row = layout.row()
+        row.alignment = "RIGHT"
+        row.label(text=text)
+
+
 class HOUSE_PT_building(bpy.types.Panel):
     bl_label = "Rooms and Roof"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "House"
-    bl_order = 2
+    bl_order = 1
 
     def draw(self, context):
         layout = self.layout
@@ -249,8 +309,18 @@ class HOUSE_PT_building(bpy.types.Panel):
             settings = plan_object(building).house_builder
             layout.label(text=building.name, icon="HOME")
             layout.prop(settings, "show_roof")
+            whole = settings
+            if whole.rooms:
+                layout.template_list("HOUSE_UL_rooms", "", whole, "rooms", whole, "active_room",
+                                     rows=min(6, max(3, len(whole.rooms))))
+                picking = isinstance(running_tool(context), HOUSE_OT_pick_room)
+                layout.operator(HOUSE_OT_pick_room.bl_idname, icon="EYEDROPPER", depress=picking)
+                row = layout.row()
+                row.use_property_split = False
+                row.prop(whole, "room_scope", expand=True)
+                settings = room_records.active(whole) or whole
         else:
-            settings = context.scene.house_builder_new
+            whole = settings = context.scene.house_builder_new
             layout.label(text="For new buildings", icon="ADD")
 
         def group(switch, *names):
@@ -260,16 +330,20 @@ class HOUSE_PT_building(bpy.types.Panel):
                 for name in names:
                     column.prop(settings, name)
 
-        group("floor", "floor_thickness")
+        if settings is whole:
+            group("floor", "floor_thickness")
+        else:
+            group("floor")
         group("ceiling")
         pitch = () if settings.roof == "FLAT" else ("roof_pitch",)
         group("roof", *pitch, "roof_overhang", "roof_thickness")
         group("base_trim", "base_size")
         group("middle_trim", "middle_size", "middle_height")
         group("crown_trim", "crown_size")
-        column = layout.column(align=True)
-        column.prop(settings, "curve_steps")
-        column.prop(settings, "texture_size")
+        if settings is whole:
+            column = layout.column(align=True)
+            column.prop(settings, "curve_steps")
+            column.prop(settings, "texture_size")
 
         if building:
             box = layout.box()
@@ -286,13 +360,16 @@ class HOUSE_PT_building(bpy.types.Panel):
 
 CLASSES = (
     HouseWallSettings,
+    HouseRoom,
     HouseBuildingSettings,
     HouseExportSettings,
     HOUSE_OT_draw_walls,
     HOUSE_OT_edit_walls,
+    HOUSE_OT_pick_room,
     HOUSE_OT_edit_plan,
     HOUSE_OT_resize_walls,
     HOUSE_OT_export_building,
+    HOUSE_UL_rooms,
     HOUSE_PT_floor_plan,
     HOUSE_PT_building,
 )

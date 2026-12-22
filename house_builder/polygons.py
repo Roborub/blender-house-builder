@@ -125,7 +125,7 @@ def convex_pieces(points: list[Point]) -> list[list[Point]]:
             blocked = any(
                 min(_cross(a, b, points[o]), _cross(b, c, points[o]), _cross(c, a, points[o]))
                 >= -1e-9
-                for o in left if o not in (i, j, m)
+                for o in left if points[o] not in (a, b, c)
             )
             if not blocked:
                 best = k

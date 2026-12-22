@@ -62,9 +62,22 @@ a game. Moving or removing walls keeps the curves.
 **Measurements** go from the middle of one wall to the middle of the next. They follow the
 scene's units, metric or imperial, and are never exported.
 
-**Rooms and Roof** sets the floor, ceiling, roof (flat, hip or gable) and the trim at the
-floor, the middle of the wall and the ceiling. Changes show at once on the selected
-building. With nothing selected, they apply to new buildings.
+### Rooms
+
+![The rooms list with one room highlighted, and a building with a different roof on every room](docs/rooms.png)
+
+Every closed loop of walls becomes a room in the list under **Rooms and Roof**. Click a room
+there, or use **Pick Room** and click it in the viewport, to highlight it. Double-click its
+name to rename it.
+
+The settings below the list are the floor, ceiling, roof (flat, hip or gable) and the trim at
+the floor, the middle of the wall and the ceiling. They change only the highlighted room, or
+every room with **All Rooms**. Neighbouring rooms with the same roof settings share one roof.
+Set the roof to None for a terrace or a courtyard.
+
+Rooms keep their name and settings when walls move. A wall across a room cuts it in two, and
+the new room starts with the same settings. With no building selected, the settings are those
+of new buildings.
 
 **Edit Points** opens the plan in Edit Mode, where walls are plain edges you can move,
 extrude or delete. Press **Finish Editing** to rebuild. **Apply to Walls** gives the panel's
@@ -138,15 +151,17 @@ Meshes have two UV maps: `UVMap` for tiling textures, with the same scale everyw
 | `house_builder/opening_params.py` | Every door and window setting, and the designs |
 | `house_builder/opening_mesh.py` | Door and window geometry |
 | `house_builder/building_params.py`, `params.py` | Every setting of a building, and its limits |
+| `house_builder/regions.py`, `rooms.py` | What covers what, and which room is which after a change |
 | `house_builder/polygons.py`, `meshdata.py` | Outlines and roof slopes, mesh container and UVs |
 | `house_builder/materials.py` | Names and colours of the materials |
 | `house_builder/wall_edit.py` | Moves walls and corners, with the doors and windows on them |
 | `house_builder/dimensions.py`, `snapping.py` | Measurement lines, and where the wall tool snaps |
 | `house_builder/drawn.py`, `opening_objects.py` | Keep the Blender objects in step with the plan |
+| `house_builder/room_records.py` | The list of rooms with their settings |
 | `house_builder/meshes.py` | Creates Blender meshes and materials |
 | `house_builder/viewport_tool.py` | What the interactive tools share |
 | `house_builder/draw_tool.py`, `edit_tool.py` | The tools that draw and change walls |
-| `house_builder/place_tool.py` | The door and window tool |
+| `house_builder/place_tool.py`, `room_tool.py` | The door and window tool, and the tool that picks a room |
 | `house_builder/icons.py` | Draws the pictures in the design menu |
 | `house_builder/building_ui.py`, `opening_ui.py` | Panels and buttons |
 | `house_builder/overlay.py` | Draws the measurements in the viewport |

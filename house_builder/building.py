@@ -12,19 +12,28 @@ from .building_params import BuildingParams
 from .materials import CEILING, FLOOR, PLASTER, ROOF, TRIM, WALL
 from .meshdata import MeshData
 from .openings import Placed, columns, holes_on, reveal, wall_side
-from .plan import Layout, Loop, Plan, area
-from .polygons import clip, convex_hull, convex_pieces, gable_edges, grow, mitres, roof_slopes, simplify
+from .plan import Layout, Loop, Plan, area, segment_position
+from .polygons import (
+    clip, convex_hull, convex_pieces, gable_edges, is_simple, mitres, roof_slopes, simplify,
+)
+from .regions import Shape, combine, spread
 
 PARTS = ("Walls", "Floor", "Ceiling", "Roof", "Trim")
 UP, DOWN = (0.0, 0.0, 1.0), (0.0, 0.0, -1.0)
 MIN_COLLISION_THICKNESS = 0.1
 
 
-def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = ()
-                ) -> dict[str, MeshData]:
-    """One mesh per part. Parts with nothing in them are left out."""
+def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (),
+                rooms: list[BuildingParams] | None = None, above=()) -> dict[str, MeshData]:
+    """One mesh per part. Parts with nothing in them are left out.
+
+    ``rooms`` has the settings of each of the layout's rooms, if they differ. ``above``
+    has the outlines of the rooms in the storey above.
+    """
     parts = {name: MeshData() for name in PARTS}
-    base = -params.floor_thickness if params.floor else 0.0
+    styles = rooms or [params] * len(layout.rooms)
+    style_of = {id(r): s for r, s in zip(layout.rooms, styles)}
+    base = _base(params, styles)
     heights = _building_heights(layout)
     upper, kept = _without_low_walls(layout, heights)
     _walls(parts["Walls"], layout, base, placed, upper, kept)
@@ -39,41 +48,49 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
         # A room standing free inside another one shares its floor and ceiling.
         if not _is_nested(layout, room):
             corners = simplify(room.points)
-            if params.floor:
+            if style_of[id(room)].floor:
                 parts["Floor"].face([(*p, 0.0) for p in corners], UP, FLOOR)
         for loop in [room, *islands.get(id(room), [])]:
-            _trims(parts["Trim"], layout, loop, params, height, placed)
-    above = [replace(p, wall=kept.index(p.wall)) for p in placed if p.wall in kept]
+            _trims(parts["Trim"], layout, loop, style_of[id(room)], height, placed)
+    high = [replace(p, wall=kept.index(p.wall)) for p in placed if p.wall in kept]
     for loop in upper.loops:
         if not upper.is_inside(loop.sides[0]):
             continue
-        height = heights[layout.loop_of[(kept[loop.sides[0][0]], 0)].component]
-        if params.ceiling and loop in upper.rooms and not _is_nested(upper, loop):
+        below = layout.loop_of[(kept[loop.sides[0][0]], loop.sides[0][1])]
+        height = heights[below.component]
+        style = style_of.get(id(below)) or style_of[id(layout.enclosing_room(below))]
+        if style.ceiling and loop in upper.rooms and not _is_nested(upper, loop):
             parts["Ceiling"].face([(*p, height) for p in simplify(loop.points)], DOWN, CEILING)
-        _crown(parts["Trim"], upper, loop, params, height, above)
-    if params.roof != "NONE":
+        _crown(parts["Trim"], upper, loop, style, height, high)
+    if any(s.roof != "NONE" for s in styles):
         if layout.curves:  # Seen from further away, so it can do with fewer faces.
             plan = layout.source.copy()
             plan.curve_steps = max(2, plan.curve_steps // 2)
             layout = Layout(plan)
             heights = _building_heights(layout)
-        _roofs(parts["Roof"], layout, params, heights)
+        _roofs(parts["Roof"], layout, styles, heights, above)
     return {name: mesh for name, mesh in parts.items() if mesh.faces}
 
 
-def build_collision(layout: Layout, params: BuildingParams, placed: list[Placed] = ()
-                    ) -> dict[str, list[MeshData]]:
+def _base(params: BuildingParams, styles) -> float:
+    """How far down the outside walls go."""
+    floor = any(s.floor for s in styles) if styles else params.floor
+    return -params.floor_thickness if floor else 0.0
+
+
+def build_collision(layout: Layout, params: BuildingParams, placed: list[Placed] = (),
+                    rooms: list[BuildingParams] | None = None) -> dict[str, list[MeshData]]:
     """Convex pieces: walls with gaps for the doors, and as few as possible for each floor."""
-    base = -params.floor_thickness if params.floor else 0.0
+    styles = rooms or [params] * len(layout.rooms)
+    base = _base(params, styles)
     walls = []
     for i in range(len(layout.plan.walls)):
         walls += _wall_collision(layout, i, base, placed)
     floors = []
-    if params.floor:
-        low = -max(params.floor_thickness, MIN_COLLISION_THICKNESS)
-        for room in layout.rooms:
-            if not _is_nested(layout, room):
-                floors += [_prism(piece, low, 0.0) for piece in convex_pieces(room.points)]
+    low = -max(params.floor_thickness, MIN_COLLISION_THICKNESS)
+    for room, style in zip(layout.rooms, styles):
+        if style.floor and not _is_nested(layout, room):
+            floors += [_prism(piece, low, 0.0) for piece in convex_pieces(room.points)]
     return {name: pieces for name, pieces in (("Walls", walls), ("Floor", floors)) if pieces}
 
 
@@ -302,55 +319,132 @@ def _unrolled(mesh: MeshData, layout: Layout):
 # Roof
 
 
-def _roofs(mesh: MeshData, layout: Layout, params: BuildingParams, heights):
-    solid = layout.without_loose_walls()
-    for loop in solid.outsides:
-        # Loose walls can link buildings, so look up the height through a wall they share.
-        middle = loop.centre[0]
-        component = next(l.component for l in layout.loops if middle in l.centre)
-        outside = next(l for l in layout.outsides if l.component == component)
-        if layout.enclosing_room(outside) or solid.enclosing_room(loop):
-            continue
-        _roof(mesh, simplify(loop.points[::-1]), heights[component], params)
+def _roofs(mesh: MeshData, layout: Layout, styles, heights, above):
+    """One roof over all connected rooms whose roofs have the same settings.
+
+    There is none where the storey ``above`` stands. Next to it, the roof leans on it.
+    """
+    number = {id(r): i for i, r in enumerate(layout.rooms)}
+    rooms = [r for r in layout.rooms if not _is_nested(layout, r)]
+
+    def kind(under):
+        """The settings of the roof here, or None without one."""
+        room, storey = under
+        if room is None or storey is not None:
+            return None
+        style = styles[number[id(rooms[room])]]
+        if style.roof == "NONE":
+            return None
+        pitch = 0.0 if style.roof == "FLAT" else style.roof_pitch
+        return (style.roof, pitch, style.roof_overhang, style.roof_thickness,
+                heights[rooms[room].component])
+
+    solid = layout.without_loose_walls().plan
+    lines = [(*solid.ends(w), w.thickness / 2) for w in solid.walls]
+
+    def half_wall(p, q):
+        middle = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+        return min((round(segment_position(middle, a, b)[1], 3), -half) for a, b, half in lines)[1]
+
+    for key, shapes in combine([[r.centre for r in rooms], above], kind).items():
+        style = BuildingParams(roof=key[0], roof_pitch=key[1], roof_overhang=key[2],
+                               roof_thickness=key[3])
+        for shape in shapes:
+            for hole in shape.holes:
+                shape = _joined(shape, hole)
+            points = shape.points
+            wall, over, upright = [], [], set()
+            for i, beside in enumerate(shape.beside):
+                p, q = points[i], points[(i + 1) % len(points)]
+                if beside is None or beside[1] is not None:
+                    upright.add(i)
+                    wall.append(0.0)
+                    over.append(0.0)
+                elif kind(beside) is not None:
+                    wall.append(0.0)
+                    over.append(0.0)
+                else:
+                    wall.append(-half_wall(p, q))
+                    over.append(key[2] if beside[0] is None else 0.0)
+            _roof(mesh, points, wall, over, upright, key[4], style, bool(shape.holes))
 
 
-def _roof_shape(outline, params: BuildingParams):
-    """The roof's edge and its slopes. A flat roof has none."""
-    for extra in (0.0, 0.004, 0.011, 0.023):  # A hair more can get past a tricky curve.
-        reach = params.roof_overhang + extra
-        edge = grow(outline, reach) if reach > 1e-4 else outline
-        if params.roof == "FLAT":
+def _joined(shape, hole):
+    """The shape with a cut that connects it to the hole, so that one outline is enough."""
+    pairs = sorted(
+        (math.dist(p, q), i, j) for i, p in enumerate(shape.points)
+        for j, q in enumerate(hole.points)
+    )
+    _, i, j = pairs[0]
+    order = [*range(j, len(hole.points)), *range(j)]
+    return Shape(
+        [*shape.points[:i + 1], *(hole.points[k] for k in order), hole.points[j],
+         *shape.points[i:]],
+        [*shape.beside[:i], None, *(hole.beside[k] for k in order), None, *shape.beside[i:]],
+        shape.holes,
+    )
+
+
+def _roof_shape(points, wall, over, upright, params: BuildingParams, holed: bool):
+    """The outline above the walls, the roof's edge, its upright edges and its slopes.
+
+    A flat roof has no slopes.
+    """
+    ways = 1.0
+    for _ in range(8):  # Less overhang where the edge would run into itself.
+        outline, edge, numbers = spread(points, wall, [w + o * ways for w, o in zip(wall, over)])
+        if holed or not any(over) or is_simple(edge):
             break
+        ways /= 2
+    flat = (outline, edge, set(), None)
+    if params.roof == "FLAT":
+        return flat
+    for extra in (0.0, 0.004, 0.011, 0.023):  # A hair more can get past a tricky curve.
+        reach = [w + o * ways + (extra if o or not upright else 0.0) for w, o in zip(wall, over)]
+        edge = spread(points, wall, reach)[1]
+        ends = {k for k, i in enumerate(numbers) if i is None or i in upright}
+        if params.roof == "GABLE":
+            free = {k for k, i in enumerate(numbers) if i is not None and over[i]}
+            free = free or set(range(len(numbers)))
+            ends |= {k for k in gable_edges(edge) if k in free}
         try:
-            return edge, roof_slopes(edge, gable_edges(edge) if params.roof == "GABLE" else set())
-        except ValueError:
+            slopes = roof_slopes(edge, ends)
+        except (ValueError, ZeroDivisionError):
             continue
-    return edge, None
+        found = sum(area([c[:2] for c in corners]) for _, corners in slopes)
+        if abs(found - area(edge)) < 0.01 * area(edge):
+            return outline, edge, ends, slopes
+    return flat
 
 
-def _roof(mesh: MeshData, outline, z: float, params: BuildingParams):
+def _roof(mesh: MeshData, points, wall, over, upright, z: float, params: BuildingParams,
+          holed: bool):
     """A closed roof, except above the rooms, where the ceiling hides it."""
-    edge, slopes = _roof_shape(outline, params)
+    outline, edge, ends, slopes = _roof_shape(points, wall, over, upright, params, holed)
     top = z + params.roof_thickness
     n = len(edge)
     rim = mesh.new_island()
     for i in range(n):
         j = (i + 1) % n
         a, b = edge[i], edge[j]
+        if math.dist(a, b) < 1e-5:
+            continue
         outward = (b[1] - a[1], a[0] - b[0], 0.0)
         mesh.face([(*a, z), (*b, z), (*b, top), (*a, top)], outward, TRIM)
-        if edge is not outline:
-            mesh.face([(*a, z), (*b, z), (*outline[j], z), (*outline[i], z)], DOWN, TRIM, rim)
+        corners = [a, b, outline[j], outline[i]]
+        corners = [c for k, c in enumerate(corners) if math.dist(c, corners[k - 1]) > 1e-5]
+        if len(corners) > 2 and abs(area(corners)) > 1e-6:
+            mesh.face([(*p, z) for p in corners], DOWN, TRIM, rim)
     if slopes is None:
-        mesh.face([(*p, top) for p in edge], UP, ROOF)
+        for piece in convex_pieces(edge) if holed else [edge]:
+            mesh.face([(*p, top) for p in piece], UP, ROOF)
         return
-    gables = gable_edges(edge) if params.roof == "GABLE" else set()
     slope = math.tan(math.radians(params.roof_pitch))
     for i, corners in slopes:
         a, b = edge[i], edge[(i + 1) % n]
-        outward = (b[1] - a[1], a[0] - b[0], 0.0) if i in gables else UP
+        outward = (b[1] - a[1], a[0] - b[0], 0.0) if i in ends else UP
         points = [(x, y, top + h * slope) for x, y, h in corners]
-        mesh.face(points, outward, WALL if i in gables else ROOF)
+        mesh.face(points, outward, WALL if i in ends else ROOF)
 
 
 # Trim. A profile is a list of (distance from the wall, height) points, from the top

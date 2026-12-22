@@ -44,7 +44,10 @@ class WallSettings:
 
 @dataclass(frozen=True)
 class BuildingParams:
-    """Everything about a building except its walls. Lengths are metres."""
+    """Everything about a building except its walls. Lengths are metres.
+
+    Each room has its own values for the settings in ``ROOM_SETTINGS``.
+    """
 
     floor: bool = setting(True, "Floor", "Add a floor to every room", unit="NONE")
     floor_thickness: float = setting(
@@ -80,3 +83,9 @@ class BuildingParams:
     texture_size: float = setting(
         2.0, "Texture Size", "Metres covered by one repeat of a tiling texture", 0.25, 10.0
     )
+
+
+ROOM_SETTINGS = (
+    "floor", "ceiling", "roof", "roof_pitch", "roof_overhang", "roof_thickness", "base_trim",
+    "base_size", "middle_trim", "middle_size", "middle_height", "crown_trim", "crown_size",
+)
