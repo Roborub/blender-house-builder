@@ -84,9 +84,14 @@ def create(collection, source, opening: Opening, name: str = "") -> bpy.types.Ob
 
 def move(collection, obj, opening: Opening) -> None:
     """Put a door or window elsewhere. The next rebuild moves its hole."""
+    relocate(obj, opening)
+    come_last(collection, obj)
+
+
+def relocate(obj, opening: Opening) -> None:
+    """Move a door or window along with its wall."""
     _put(obj, opening)
     obj[WALL_KEY] = 0  # It no longer follows its old wall.
-    come_last(collection, obj)
 
 
 def come_last(collection, obj) -> None:

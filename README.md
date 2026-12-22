@@ -36,6 +36,22 @@ Walls snap to the grid, to 45 degree steps, and to other walls. Walls that touch
 are joined, so a wall across a room makes two rooms. The panel stays usable while you draw,
 so **Height** and **Width** can change from wall to wall.
 
+### Change walls
+
+These buttons work on every visible building. Move the mouse over a wall to see what a click
+will do.
+
+| Button | Does |
+| --- | --- |
+| Move Wall | Click or drag a wall to move it sideways. Everything connected to it stretches along, doors and windows included. Type a distance for an exact move, or hold Ctrl to move only the piece under the mouse |
+| Move Corner | Click or drag a corner or the end of a wall. Drop it on another one to join them |
+| Add Corner | Click a wall to split it, so that its parts can move on their own |
+| Remove Wall | Click walls to remove them, with their doors and windows |
+| Set Wall Size | Click walls to give them the panel's height and width |
+
+While moving, Esc puts everything back. Otherwise it finishes, and Ctrl + Z undoes the last
+change.
+
 **Measurements** go from the middle of one wall to the middle of the next. They follow the
 scene's units, metric or imperial, and are never exported.
 
@@ -71,6 +87,8 @@ keeps it.
 
 The panel stays usable while you place, and the preview follows every change. A red
 outline means there is no room for a hole, and the header says why.
+
+**Move** and **Remove** do the same with a plain click, on doors and windows only.
 
 Select a door or window to change it later. A design only sets starting values:
 
@@ -115,11 +133,13 @@ Meshes have two UV maps: `UVMap` for tiling textures, with the same scale everyw
 | `house_builder/building_params.py`, `params.py` | Every setting of a building, and its limits |
 | `house_builder/polygons.py`, `meshdata.py` | Outlines and roof slopes, mesh container and UVs |
 | `house_builder/materials.py` | Names and colours of the materials |
+| `house_builder/wall_edit.py` | Moves walls and corners, with the doors and windows on them |
 | `house_builder/dimensions.py`, `snapping.py` | Measurement lines, and where the wall tool snaps |
 | `house_builder/drawn.py`, `opening_objects.py` | Keep the Blender objects in step with the plan |
 | `house_builder/meshes.py` | Creates Blender meshes and materials |
-| `house_builder/viewport_tool.py` | What both interactive tools share |
-| `house_builder/draw_tool.py`, `place_tool.py` | The wall tool, and the door and window tool |
+| `house_builder/viewport_tool.py` | What the interactive tools share |
+| `house_builder/draw_tool.py`, `edit_tool.py` | The tools that draw and change walls |
+| `house_builder/place_tool.py` | The door and window tool |
 | `house_builder/icons.py` | Draws the pictures in the design menu |
 | `house_builder/building_ui.py`, `opening_ui.py` | Panels and buttons |
 | `house_builder/overlay.py` | Draws the measurements in the viewport |

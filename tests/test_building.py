@@ -9,7 +9,7 @@ from house_builder.building_params import BASE_TRIMS, CROWN_TRIMS, MIDDLE_TRIMS,
 from house_builder.dimensions import format_length, measure_lines, plan_lines
 from house_builder.materials import PLASTER
 from house_builder.meshdata import dot, sub
-from house_builder.plan import Layout, Plan, area
+from house_builder.plan import Layout, area
 from test_plan import OUTLINES, SHAPES, SQUARE, draw
 
 

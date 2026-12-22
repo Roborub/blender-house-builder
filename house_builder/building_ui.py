@@ -10,6 +10,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty
 from . import opening_ui, overlay
 from .building_params import BuildingParams, WallSettings
 from .draw_tool import HOUSE_OT_draw_walls
+from .edit_tool import MODES, HOUSE_OT_edit_walls
 from .drawn import (
     HEIGHT,
     THICKNESS,
@@ -22,7 +23,7 @@ from .export import ENGINES, export_building
 from .meshes import with_role
 from .properties import blender_property, read_params
 from .state import is_paused
-from .viewport_tool import is_tool_running
+from .viewport_tool import is_tool_running, running_tool
 
 
 def _redraw(self, context):
@@ -195,11 +196,18 @@ class HOUSE_PT_floor_plan(bpy.types.Panel):
         settings = context.scene.house_builder_wall
         building = find_building(context.active_object)
 
-        row = layout.row(align=True)
-        row.scale_y = 1.4
-        row.operator(HOUSE_OT_draw_walls.bl_idname, icon="GREASEPENCIL").mode = "WALL"
-        row.operator(HOUSE_OT_draw_walls.bl_idname, text="Draw Room", icon="MESH_PLANE"
-                     ).mode = "ROOM"
+        tool = running_tool(context)
+        grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
+        grid.scale_y = 1.4
+        drawing = tool.mode if isinstance(tool, HOUSE_OT_draw_walls) else None
+        for mode, text, icon in (("WALL", "Draw Walls", "GREASEPENCIL"),
+                                 ("ROOM", "Draw Room", "MESH_PLANE")):
+            grid.operator(HOUSE_OT_draw_walls.bl_idname, text=text, icon=icon,
+                          depress=drawing == mode).mode = mode
+        editing = tool.mode if isinstance(tool, HOUSE_OT_edit_walls) else None
+        for mode, text, _, icon, _ in MODES:
+            grid.operator(HOUSE_OT_edit_walls.bl_idname, text=text, icon=icon,
+                          depress=editing == mode).mode = mode
         if building:
             button = layout.operator(
                 HOUSE_OT_draw_walls.bl_idname, text="Start Another Building", icon="ADD"
@@ -279,6 +287,7 @@ CLASSES = (
     HouseBuildingSettings,
     HouseExportSettings,
     HOUSE_OT_draw_walls,
+    HOUSE_OT_edit_walls,
     HOUSE_OT_edit_plan,
     HOUSE_OT_resize_walls,
     HOUSE_OT_export_building,

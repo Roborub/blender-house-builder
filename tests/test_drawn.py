@@ -220,8 +220,8 @@ def test_a_window_sits_in_its_hole(building):
     assert not window[opening_objects.PROBLEM_KEY]
     for obj in building.objects:
         assert not obj.data.validate(verbose=True)
-    bpy.context.view_layer.objects.active = window
-    assert bpy.ops.house_builder.remove_opening() == {"FINISHED"}
+    opening_objects.delete(window)
+    rebuild(building)
     assert wall_faces(building) == before
     assert len(bpy.data.meshes) == len(building.objects)
 

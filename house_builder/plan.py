@@ -107,6 +107,15 @@ class Plan:
             if frozenset((i, j)) not in joined:
                 self.walls.append(Wall(i, j, height, thickness))
 
+    def add_point(self, p: Point) -> None:
+        """Add a corner, splitting the wall that it is on."""
+        self._point(p)
+
+    def resized(self, index: int, height: float, thickness: float) -> "Plan":
+        walls = list(self.walls)
+        walls[index] = replace(walls[index], height=height, thickness=thickness)
+        return Plan(list(self.points), walls)
+
     def remove_wall(self, index: int) -> None:
         """Remove a wall, and rejoin any straight wall it had split in two."""
         wall = self.walls.pop(index)
