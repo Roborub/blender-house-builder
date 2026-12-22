@@ -96,6 +96,11 @@ class MeshData:
                 outward[axis] = sign
                 self.face(points, tuple(outward), material)
 
+    def move(self, offset: Vec) -> None:
+        """Move everything. Faces keep their vertices, so this comes last."""
+        self.vertices = [add(v, offset) for v in self.vertices]
+        self._lookup.clear()
+
     def points(self, index: int) -> list[Vec]:
         return [self.vertices[v] for v in self.faces[index]]
 

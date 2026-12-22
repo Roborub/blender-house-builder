@@ -1,13 +1,10 @@
 # Blender House Builder
 
-A Blender add-on that makes game-ready buildings in two ways:
+A Blender add-on for drawing game-ready buildings. Draw walls in the viewport, and closed
+rooms get a floor, ceiling, roof and trim. Then pick doors and windows from a menu and click
+them into the walls.
 
-- **[Floor Plan](#draw-a-floor-plan)**: draw walls in the viewport. Closed rooms get a
-  floor, ceiling, roof and trim.
-- **[House Generator](#generate-a-house)**: set the size, floors, roof and windows, or roll
-  a random exterior from a seed.
-
-![Drawing a floor plan with measurements, the rooms, the roof and the trim](docs/drawing.png)
+![Placing a window, the window designs, a building and one of its rooms](docs/openings.png)
 
 ## Install
 
@@ -19,6 +16,8 @@ Needs Blender 4.2 or newer.
 3. In the 3D viewport, press **N** and open the **House** tab.
 
 ## Draw a floor plan
+
+![Drawing a floor plan with measurements, the rooms, the roof and the trim](docs/drawing.png)
 
 Press **Draw Walls**, or **Draw Room** for four walls at once, then click in the viewport.
 Top view (numpad 7) works best.
@@ -50,71 +49,84 @@ height and width to the whole building, or only to the selected edges while edit
 
 A building is one plan object with its walls, floor, ceiling, roof and trim as separate
 meshes, so a game can hide the roof. Rebuilding replaces those meshes. Restyle the shared
-`M_House_` materials instead of the meshes. **Export Building** writes one file, with a
-convex collision piece for each wall and floor. The roof and ceiling have no collision.
+`M_House_` materials instead of the meshes.
 
-There are no doors, windows, curved walls, upper storeys or LODs for drawn buildings yet.
+There are no curved walls, upper storeys or LODs yet.
 
-## Generate a house
+## Add doors and windows
 
-![Three generated houses, and one house at each level of detail](docs/preview.png)
+In **Doors and Windows**, click the picture and pick one of the 12 windows or 13 doors.
+Then move the mouse over a wall. The window shows up there with its hole, and a click
+keeps it.
 
-Each house has:
+| Input | Does |
+| --- | --- |
+| Click a wall | Place it |
+| Click a door or window | Pick it up. Click again to put it down |
+| Ctrl + click a door or window | Remove it |
+| F | Turn it around, front to back |
+| Hold Shift | Turn off snapping to the grid and the middle of the wall |
+| Ctrl + Z or Backspace | Undo the last one |
+| Esc or right-click | Finish |
 
-- **Three levels of detail.** The default house has 714, 200 and 40 triangles.
-- **Two UV maps.** `UVMap` has the same texel density everywhere, for tiling textures.
-  `Lightmap` has no overlaps, for baked lighting.
-- **Convex collision**: the body of the house, and a ramp in place of the steps.
-- **Six materials at most**: wall, roof, trim, glass, door and stone. Houses share them.
-- **Real-world scale in metres**, with the origin on the ground at the centre.
+The panel stays usable while you place, and the preview follows every change. A red
+outline means there is no room for a hole, and the header says why.
 
-Houses are exterior only, with no rooms behind the windows.
+Select a door or window to change it later. A design only sets starting values:
 
-**Create House** adds a house at the 3D cursor. Only LOD0 is visible. The other LODs and
-the collision meshes are in the same collection, hidden.
+- **Size**: width, height, height above the floor and position along the wall, with a
+  square, arched or round outline.
+- **Window panels**: how it opens, the panels in X and Y, and a grid, border, diamond or
+  sunburst pattern.
+- **Door panels**: the panels in X and Y, the height of the lowest panels, rows with glass,
+  one or two doors, planks, braces and handles, and how far the door stands open.
+- **Surround and sill**: width and depth of the matte trim, and the sill's size.
 
-**Update Selected** rebuilds the selected house with the current settings. It replaces
-the generated meshes, so manual edits to them are lost.
+Holes are not booleans. The walls are generated around them, mostly with four-sided faces,
+so nothing needs baking. Move or delete a window and the wall closes again. Doors and
+windows also follow walls that you move with **Edit Points**. Trim stops at each opening.
 
-**Export Selected** writes the house for the engine you choose:
+## Export
 
-| Engine | Files | Collision |
+**Export Building** writes one file, centred on the plan's first point:
+
+| Engine | File | Collision |
 | --- | --- | --- |
-| Unity | One FBX. Unity makes an LOD Group from the `_LOD0` names | `_Collision_` meshes: add a convex Mesh Collider to each and turn off its renderer |
-| Unreal | One FBX per LOD. Add LOD1 and LOD2 in the Static Mesh editor | `UCX_` meshes in the LOD0 file, picked up on import |
-| glTF | One GLB, for Godot and others | `_Collision_` meshes |
+| Unity | FBX | `_Collision_` meshes: add a convex Mesh Collider to each and turn off its renderer |
+| Unreal | FBX | `UCX_` meshes, picked up on import |
+| glTF | GLB, for Godot and others | `_Collision_` meshes |
 
-## Command line
+Walls and floors have convex collision with gaps for the doors. Windows stay solid. The
+doors, roof and ceiling have no collision. Each door is its own mesh with its origin on the
+hinge, so a game can swing it open.
 
-```
-blender --background --python scripts/generate.py -- --width 10 --floors 2
-blender --background --python scripts/generate.py -- --seed 1 --count 20 --engine unreal
-```
-
-Files go to `exports/` unless you pass `--out`. Add `--help` after `--` for every option.
+Meshes have two UV maps: `UVMap` for tiling textures, with the same scale everywhere, and
+`Lightmap` without overlaps.
 
 ## Development
 
 | File | Job |
 | --- | --- |
-| `house_builder/params.py` | Every setting, its limits and random houses |
-| `house_builder/geometry.py` | Turns settings into geometry, without Blender |
-| `house_builder/meshdata.py` | Mesh container and UV layout |
-| `house_builder/builder.py` | Creates the Blender objects and materials |
-| `house_builder/export.py` | Engine export presets |
-| `house_builder/ui.py` | House Generator panel and buttons |
-| `house_builder/plan.py` | Floor plan: joins walls, finds corners and rooms, without Blender |
-| `house_builder/polygons.py` | Outlines, roof slopes and convex pieces |
-| `house_builder/building_params.py` | Every setting of a drawn building |
-| `house_builder/building.py` | Turns a plan into geometry, without Blender |
-| `house_builder/dimensions.py` | Measurement lines and their lettering |
-| `house_builder/snapping.py` | Where the wall tool puts the next point |
-| `house_builder/draw_tool.py` | The interactive wall tool |
-| `house_builder/drawn.py` | Keeps the Blender objects in step with the plan |
+| `house_builder/plan.py` | Floor plan: joins walls, finds corners and rooms |
+| `house_builder/building.py` | Turns a plan into geometry |
+| `house_builder/openings.py` | Puts doors and windows on walls and cuts the holes |
+| `house_builder/opening_params.py` | Every door and window setting, and the designs |
+| `house_builder/opening_mesh.py` | Door and window geometry |
+| `house_builder/building_params.py`, `params.py` | Every setting of a building, and its limits |
+| `house_builder/polygons.py`, `meshdata.py` | Outlines and roof slopes, mesh container and UVs |
+| `house_builder/materials.py` | Names and colours of the materials |
+| `house_builder/dimensions.py`, `snapping.py` | Measurement lines, and where the wall tool snaps |
+| `house_builder/drawn.py`, `opening_objects.py` | Keep the Blender objects in step with the plan |
+| `house_builder/meshes.py` | Creates Blender meshes and materials |
+| `house_builder/viewport_tool.py` | What both interactive tools share |
+| `house_builder/draw_tool.py`, `place_tool.py` | The wall tool, and the door and window tool |
+| `house_builder/icons.py` | Draws the pictures in the design menu |
+| `house_builder/building_ui.py`, `opening_ui.py` | Panels and buttons |
 | `house_builder/overlay.py` | Draws the measurements in the viewport |
-| `house_builder/building_ui.py` | Floor Plan panels and buttons |
+| `house_builder/export.py` | Engine export presets |
 
-The tests use Blender as a Python module, so Blender itself isn't needed:
+The files up to `snapping.py` in this table work without Blender. The tests use Blender as
+a Python module, so Blender itself isn't needed:
 
 ```
 pip install bpy pytest

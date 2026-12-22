@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .plan import Plan, Point, crossing, lerp, segment_position
+from .plan import Plan, Point, crossing, lerp, nearest_wall, segment_position
 
 ANGLE_STEP = math.radians(45)
 
@@ -75,14 +75,3 @@ def _on_wall(plan: Plan, cursor: Point, reach: float, grid: float) -> Snap | Non
     length = math.dist(a, b)
     along = _round(segment_position(cursor, a, b)[0], grid)
     return Snap(lerp(a, b, min(max(along / length, 0.0), 1.0)), "WALL")
-
-
-def nearest_wall(plan: Plan, cursor: Point, reach: float) -> int | None:
-    """The index of the closest wall within ``reach``."""
-    found = []
-    for i, w in enumerate(plan.walls):
-        a, b = plan.ends(w)
-        along, away = segment_position(cursor, a, b)
-        if away < max(reach, w.thickness / 2) and 0 <= along <= math.dist(a, b):
-            found.append((away, i))
-    return min(found)[1] if found else None

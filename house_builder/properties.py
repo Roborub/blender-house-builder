@@ -7,13 +7,14 @@ from dataclasses import fields
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 
 
-def blender_property(f, update=None):
+def blender_property(f, update=None, default=None, items=None):
     meta = f.metadata
-    options = {"name": meta["label"], "description": meta["description"], "default": f.default}
+    options = {"name": meta["label"], "description": meta["description"],
+               "default": f.default if default is None else default}
     if update:
         options["update"] = update
     if meta["items"]:
-        return EnumProperty(items=meta["items"], **options)
+        return EnumProperty(items=items or meta["items"], **options)
     if isinstance(f.default, bool):
         return BoolProperty(**options)
     options.update(min=meta["min"], max=meta["max"])
