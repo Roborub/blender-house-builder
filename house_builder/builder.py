@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import bpy
 
-from . import geometry
+from . import building, geometry
 from .meshdata import MeshData
 from .params import HouseParams
 
@@ -19,6 +19,9 @@ LOOKS = {
     geometry.GLASS: ((0.03, 0.05, 0.07), 0.1),
     geometry.DOOR: ((0.06, 0.16, 0.18), 0.5),
     geometry.STONE: ((0.27, 0.26, 0.25), 0.95),
+    building.PLASTER: ((0.62, 0.66, 0.62), 0.9),
+    building.FLOOR: ((0.3, 0.16, 0.08), 0.5),
+    building.CEILING: ((0.85, 0.85, 0.83), 0.95),
 }
 
 
@@ -35,7 +38,7 @@ def build_house(params: HouseParams, name: str = "House", location=(0.0, 0.0, 0.
 
     for i, data in enumerate(lods):
         obj = _object(collection, f"{name}_LOD{i}", f"LOD{i}", data, location)
-        _add_surface(obj.data, data, params)
+        add_surface(obj.data, data, params.texture_size)
         obj.hide_viewport = obj.hide_render = i > 0
     for i, data in enumerate(hulls):
         obj = _object(collection, f"{name}_Collision_{i:02d}", "COLLISION", data, location)
@@ -56,7 +59,7 @@ def house_params(collection) -> HouseParams:
 
 
 def house_objects(collection, prefix: str) -> list[bpy.types.Object]:
-    """Objects whose role starts with ``LOD`` or ``COLLISION``, in order."""
+    """Objects whose role starts with ``LOD``, ``PART`` or ``COLLISION``, in order."""
     found = [o for o in collection.objects if str(o.get(ROLE_KEY, "")).startswith(prefix)]
     return sorted(found, key=lambda o: (o[ROLE_KEY], o.name))
 
@@ -91,24 +94,28 @@ def rebuild_house(collection, params: HouseParams):
     return collection
 
 
-def _object(collection, name, role, data: MeshData, location):
+def new_mesh(name, data: MeshData):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(data.vertices, [], data.faces)
     mesh.update()
-    obj = bpy.data.objects.new(name, mesh)
+    return mesh
+
+
+def _object(collection, name, role, data: MeshData, location):
+    obj = bpy.data.objects.new(name, new_mesh(name, data))
     obj[ROLE_KEY] = role
     obj.location = location
     collection.objects.link(obj)
     return obj
 
 
-def _add_surface(mesh, data: MeshData, params: HouseParams):
-    used = [m for m in geometry.MATERIALS if m in data.materials]
+def add_surface(mesh, data: MeshData, texture_size: float):
+    used = [m for m in LOOKS if m in data.materials]
     for material in used:
         mesh.materials.append(_material(material))
     mesh.polygons.foreach_set("material_index", [used.index(m) for m in data.materials])
     for name, uvs in (
-        ("UVMap", data.tiling_uvs(params.texture_size)),
+        ("UVMap", data.tiling_uvs(texture_size)),
         ("Lightmap", data.lightmap_uvs()),
     ):
         layer = mesh.uv_layers.new(name=name)

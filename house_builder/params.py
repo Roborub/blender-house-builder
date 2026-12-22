@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, field, fields
 OPENING_MARGIN = 0.25
 
 
-def _setting(default, label, description, low=None, high=None, unit="LENGTH"):
+def setting(default, label, description, low=None, high=None, unit="LENGTH", items=None):
     return field(
         default=default,
         metadata={
@@ -24,6 +24,7 @@ def _setting(default, label, description, low=None, high=None, unit="LENGTH"):
             "min": low,
             "max": high,
             "unit": unit,
+            "items": items,
         },
     )
 
@@ -32,29 +33,29 @@ def _setting(default, label, description, low=None, high=None, unit="LENGTH"):
 class HouseParams:
     """Everything that defines one house. Lengths are metres."""
 
-    width: float = _setting(8.0, "Width", "Length of the front wall", 3.0, 30.0)
-    depth: float = _setting(6.0, "Depth", "Length of the gable walls", 3.0, 20.0)
-    floors: int = _setting(1, "Floors", "Number of storeys", 1, 5, "NONE")
-    storey_height: float = _setting(2.8, "Storey Height", "Height of one storey", 2.3, 5.0)
-    foundation_height: float = _setting(
+    width: float = setting(8.0, "Width", "Length of the front wall", 3.0, 30.0)
+    depth: float = setting(6.0, "Depth", "Length of the gable walls", 3.0, 20.0)
+    floors: int = setting(1, "Floors", "Number of storeys", 1, 5, "NONE")
+    storey_height: float = setting(2.8, "Storey Height", "Height of one storey", 2.3, 5.0)
+    foundation_height: float = setting(
         0.4, "Foundation", "Height of the ground floor above the ground", 0.1, 1.5
     )
-    roof_pitch: float = _setting(35.0, "Roof Pitch", "Roof slope in degrees", 10.0, 55.0, "NONE")
-    roof_overhang: float = _setting(
+    roof_pitch: float = setting(35.0, "Roof Pitch", "Roof slope in degrees", 10.0, 55.0, "NONE")
+    roof_overhang: float = setting(
         0.4, "Roof Overhang", "How far the roof extends past the walls", 0.05, 0.8
     )
-    roof_thickness: float = _setting(0.2, "Roof Thickness", "Vertical roof thickness", 0.05, 0.5)
-    window_width: float = _setting(1.1, "Window Width", "Width of a window opening", 0.4, 3.0)
-    window_height: float = _setting(1.2, "Window Height", "Height of a window opening", 0.4, 2.5)
-    window_spacing: float = _setting(
+    roof_thickness: float = setting(0.2, "Roof Thickness", "Vertical roof thickness", 0.05, 0.5)
+    window_width: float = setting(1.1, "Window Width", "Width of a window opening", 0.4, 3.0)
+    window_height: float = setting(1.2, "Window Height", "Height of a window opening", 0.4, 2.5)
+    window_spacing: float = setting(
         2.4, "Window Spacing", "Target distance between window centres", 1.0, 10.0
     )
-    door_width: float = _setting(1.0, "Door Width", "Width of the door opening", 0.7, 2.0)
-    door_height: float = _setting(
+    door_width: float = setting(1.0, "Door Width", "Width of the door opening", 0.7, 2.0)
+    door_height: float = setting(
         2.1, "Door Height", "Height of the door. Window tops line up with it", 1.8, 3.0
     )
-    chimney: bool = _setting(True, "Chimney", "Add a chimney", unit="NONE")
-    texture_size: float = _setting(
+    chimney: bool = setting(True, "Chimney", "Add a chimney", unit="NONE")
+    texture_size: float = setting(
         2.0, "Texture Size", "Metres covered by one repeat of a tiling texture", 0.25, 10.0
     )
 
