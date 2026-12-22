@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import replace
 
 from .building_params import ROOM_SETTINGS, BuildingParams
@@ -61,6 +62,20 @@ def write(settings, layout: Layout, matches) -> None:
         settings.active_room = max(0, min(settings.active_room, len(records) - 1))
         if not records:
             settings.room_scope = "ALL"
+        for name in ROOM_SETTINGS if records else ():
+            # What All Rooms shows. Otherwise the first click there could change nothing.
+            common = _most_common(getattr(r, name) for r in records)
+            if getattr(settings, name) != common:
+                setattr(settings, name, common)
+
+
+def _most_common(values):
+    return Counter(values).most_common(1)[0][0]
+
+
+def differs(settings, name: str) -> bool:
+    """Whether rooms have different values for a setting."""
+    return len({getattr(r, name) for r in settings.rooms}) > 1
 
 
 def _free_name(records) -> str:

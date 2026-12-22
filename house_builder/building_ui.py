@@ -31,7 +31,7 @@ from .room_tool import HOUSE_OT_pick_room
 from .state import is_paused, paused
 from .storey_ui import CLASSES as STOREY_CLASSES
 from .storey_ui import draw_storeys
-from .storeys import ground, show_up_to, storeys
+from .storeys import ground, is_cut_open, show_up_to, storeys
 from .viewport_tool import is_tool_running, running_tool
 
 
@@ -325,7 +325,9 @@ class HOUSE_PT_building(bpy.types.Panel):
         if building:
             settings = plan_object(building).house_builder
             layout.label(text=ground(building).name, icon="HOME")
-            layout.prop(plan_object(ground(building)).house_builder, "show_roof")
+            row = layout.row()  # Floors above that are hidden leave the roof off too.
+            row.enabled = not is_cut_open(building)
+            row.prop(plan_object(ground(building)).house_builder, "show_roof")
             whole = settings
             if whole.rooms:
                 layout.template_list("HOUSE_UL_rooms", "", whole, "rooms", whole, "active_room",
@@ -342,7 +344,10 @@ class HOUSE_PT_building(bpy.types.Panel):
 
         def group(switch, *names):
             column = layout.column(align=True)
-            column.prop(settings, switch)
+            row = column.row(align=True)
+            row.prop(settings, switch)
+            if settings is whole and room_records.differs(whole, switch):
+                row.label(text="Mixed")  # Beside it, so that nothing moves under the mouse.
             if getattr(settings, switch) not in (False, "NONE"):
                 for name in names:
                     column.prop(settings, name)

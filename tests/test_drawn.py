@@ -8,7 +8,7 @@ import bmesh  # noqa: E402
 from mathutils import Matrix  # noqa: E402
 
 import house_builder  # noqa: E402
-from house_builder import icons, opening_objects, opening_ui  # noqa: E402
+from house_builder import icons, opening_objects, opening_ui, room_records  # noqa: E402
 from house_builder.drawn import (  # noqa: E402
     find_building, new_building, plan_object, read_plan, rebuild, remove_building,
 )
@@ -557,3 +557,23 @@ def test_supports_reach_the_ground(building):
     # Now they stand on the storey in between.
     rebuild(first, draw([(0, -3), (4, -3), (4, 3), (0, 3)]))
     assert world_box(parts(third)["Supports"])[2] == pytest.approx(2.7)
+
+
+def test_all_rooms_shows_what_the_rooms_have(building):
+    """Otherwise a toggle there needs two clicks before anything changes."""
+    settings = plan_object(building).house_builder
+    settings.rooms[0].floor = False
+    assert settings.floor is False
+    settings.floor = True
+    assert settings.rooms[0].floor and "Floor" in parts(building)
+
+    plan = draw(ELL)
+    plan.add_wall((3, 0), (3, 3), 2.7, 0.15)
+    plan.add_wall((5, 0), (5, 3), 2.7, 0.15)
+    rebuild(building, plan)
+    settings.rooms[0].ceiling = False
+    assert settings.ceiling and room_records.differs(settings, "ceiling")
+    settings.rooms[1].ceiling = False
+    assert settings.ceiling is False
+    settings.ceiling = True
+    assert all(r.ceiling for r in settings.rooms)
