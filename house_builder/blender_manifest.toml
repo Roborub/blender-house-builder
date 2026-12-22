@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+
+id = "house_builder"
+version = "0.1.0"
+name = "House Builder"
+tagline = "Generate game-ready houses with LODs, UVs and collision"
+maintainer = "Roborub"
+type = "add-on"
+website = "https://github.com/Roborub/blender-house-builder"
+tags = ["Add Mesh", "Game Engine"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Export generated houses as FBX or GLB"
