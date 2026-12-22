@@ -23,6 +23,7 @@ class Edit:
     ends: list[tuple[Point, Point]]
     extra: list[tuple[Point, Point, Wall]]
     moved: frozenset[int] = frozenset()  # Walls that moved sideways as a whole.
+    curves: dict[int, float] | None = None  # New radii, if those change.
 
     def result(self) -> Plan:
         plan = Plan()
@@ -30,6 +31,13 @@ class Edit:
             plan.add_wall(a, b, wall.height, wall.thickness)
         for a, b, wall in self.extra:
             plan.add_wall(a, b, wall.height, wall.thickness)
+        radii = {}
+        for point, radius in (self.plan.curves if self.curves is None else self.curves).items():
+            for wall, ends in zip(self.plan.walls, self.ends):
+                if point in (wall.a, wall.b):
+                    radii[ends[0 if wall.a == point else 1]] = radius
+        plan.curve_at(radii)
+        plan.curve_steps = self.plan.curve_steps
         return plan
 
     def carry(self, openings: list[Opening], walls: list[int | None]) -> list[Opening]:
@@ -146,6 +154,40 @@ def move_point(plan: Plan, point: int, place: Point) -> Edit:
         for w in plan.walls
     ]
     return Edit(plan, ends, [])
+
+
+def round_corner(plan: Plan, point: int, radius: float) -> Edit:
+    """Turn a corner into a curve, or back into a corner if the radius is too small."""
+    curves = {i: r for i, r in plan.curves.items() if i != point}
+    if radius >= plan.smallest_radius(point):
+        curves[point] = radius
+    return Edit(plan, [plan.ends(w) for w in plan.walls], [], curves=curves)
+
+
+def radius_at(plan: Plan, point: int, cursor: Point) -> float:
+    """The radius of a curve at this corner whose middle is level with the cursor."""
+    first, second, turn = plan.bend(point)
+    corner = plan.points[point]
+    x = y = 0.0
+    for w in (plan.walls[first], plan.walls[second]):
+        d = _direction(corner, plan.points[w.a + w.b - point])
+        x, y = x + d[0], y + d[1]
+    length = math.hypot(x, y)
+    inwards = ((cursor[0] - corner[0]) * x + (cursor[1] - corner[1]) * y) / length
+    return max(inwards, 0.0) / (1 / math.cos(turn / 2) - 1)
+
+
+def largest_radius(plan: Plan, point: int) -> float:
+    """What fits, with the other curves as they are."""
+    first, second, turn = plan.bend(point)
+    curves = plan.fitting_curves()
+    room = []
+    for i in (first, second):
+        w = plan.walls[i]
+        other = w.a + w.b - point
+        used = curves[other] * math.tan(plan.bend(other)[2] / 2) if other in curves else 0.0
+        room.append(plan.room_for_curves(i, {*curves, point}) - used)
+    return max(min(room), 0.0) / math.tan(turn / 2)
 
 
 def _tidy(p: Point) -> Point:

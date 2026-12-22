@@ -267,7 +267,9 @@ class HOUSE_PT_building(bpy.types.Panel):
         group("base_trim", "base_size")
         group("middle_trim", "middle_size", "middle_height")
         group("crown_trim", "crown_size")
-        layout.prop(settings, "texture_size")
+        column = layout.column(align=True)
+        column.prop(settings, "curve_steps")
+        column.prop(settings, "texture_size")
 
         if building:
             box = layout.box()

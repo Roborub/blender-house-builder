@@ -57,6 +57,9 @@ class BuildingParams:
         0.3, "Overhang", "How far the roof extends past the walls", 0.0, 1.5
     )
     roof_thickness: float = setting(0.2, "Edge", "Height of the roof's edge", 0.02, 1.0)
+    curve_steps: int = setting(
+        12, "Curve Steps", "Flat pieces in a quarter turn of a curved wall", 2, 48, "NONE"
+    )
     base_trim: str = setting(
         "QUARTER_ROUND", "Floor Trim", "Trim where wall meets floor", unit="NONE", items=BASE_TRIMS
     )

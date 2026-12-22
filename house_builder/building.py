@@ -52,6 +52,11 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
             parts["Ceiling"].face([(*p, height) for p in simplify(loop.points)], DOWN, CEILING)
         _crown(parts["Trim"], upper, loop, params, height, above)
     if params.roof != "NONE":
+        if layout.curves:  # Seen from further away, so it can do with fewer faces.
+            plan = layout.source.copy()
+            plan.curve_steps = max(2, plan.curve_steps // 2)
+            layout = Layout(plan)
+            heights = _building_heights(layout)
         _roofs(parts["Roof"], layout, params, heights)
     return {name: mesh for name, mesh in parts.items() if mesh.faces}
 
@@ -233,12 +238,14 @@ def _walls(mesh: MeshData, layout: Layout, base: float, placed, upper: Layout, k
     for p, q, low, high, _, _ in [*upright, *(face for _, _, face in pierced)]:
         for corner in (p, q):
             levels.setdefault(key(corner), set()).update((low, high))
+    unrolled = _unrolled(mesh, layout)
     for p, q, low, high, normal, material in upright:
         up = sorted(z for z in levels[key(q)] if low < z < high)
         down = sorted((z for z in levels[key(p)] if low < z < high), reverse=True)
         points = [(*p, low), (*q, low), *((*q, z) for z in up),
                   (*q, high), (*p, high), *((*p, z) for z in down)]
-        mesh.face(points, normal, material)
+        island, start = unrolled.get((p, q), (None, None))
+        mesh.face(points, normal, material, island, start)
     for side, holes, (p, q, low, high, normal, material) in pierced:
         a, d = layout.start(side), layout.direction(side)
         at = surface(side)
@@ -267,6 +274,31 @@ def _walls(mesh: MeshData, layout: Layout, base: float, placed, upper: Layout, k
         mesh.face([(*p, top) for p in [*corners, layout.start(side)]], UP, PLASTER)
 
 
+def _unrolled(mesh: MeshData, layout: Layout):
+    """The island and texture position of each face along a curve, by its two corners.
+
+    The texture runs on from the straight wall before the curve.
+    """
+    result = {}
+    for pieces in layout.curves.values():
+        for end, order in ((0, pieces), (1, pieces[::-1])):
+            island = mesh.new_island()
+            first = layout.left[(order[0], end)]
+            before = layout.direction((order[0], end))
+            wall = next(i for i in range(layout.straight) for s in (0, 1)
+                        if math.dist(layout.start((i, s)), layout.start((order[0], end))) < 1e-9)
+            d = layout.direction((wall, 0))
+            if d[0] * before[0] + d[1] * before[1] < 0:
+                d = (-d[0], -d[1])
+            # Textures run to the right as seen from the front, which is against the side.
+            start = -(first[0] * d[0] + first[1] * d[1])
+            for i in order:
+                p, q = layout.left[(i, end)], layout.right[(i, 1 - end)]
+                result[(p, q)] = (island, start)
+                start -= math.dist(p, q)
+    return result
+
+
 # Roof
 
 
@@ -282,9 +314,23 @@ def _roofs(mesh: MeshData, layout: Layout, params: BuildingParams, heights):
         _roof(mesh, simplify(loop.points[::-1]), heights[component], params)
 
 
+def _roof_shape(outline, params: BuildingParams):
+    """The roof's edge and its slopes. A flat roof has none."""
+    for extra in (0.0, 0.004, 0.011, 0.023):  # A hair more can get past a tricky curve.
+        reach = params.roof_overhang + extra
+        edge = grow(outline, reach) if reach > 1e-4 else outline
+        if params.roof == "FLAT":
+            break
+        try:
+            return edge, roof_slopes(edge, gable_edges(edge) if params.roof == "GABLE" else set())
+        except ValueError:
+            continue
+    return edge, None
+
+
 def _roof(mesh: MeshData, outline, z: float, params: BuildingParams):
     """A closed roof, except above the rooms, where the ceiling hides it."""
-    edge = grow(outline, params.roof_overhang) if params.roof_overhang > 1e-4 else outline
+    edge, slopes = _roof_shape(outline, params)
     top = z + params.roof_thickness
     n = len(edge)
     rim = mesh.new_island()
@@ -295,12 +341,12 @@ def _roof(mesh: MeshData, outline, z: float, params: BuildingParams):
         mesh.face([(*a, z), (*b, z), (*b, top), (*a, top)], outward, TRIM)
         if edge is not outline:
             mesh.face([(*a, z), (*b, z), (*outline[j], z), (*outline[i], z)], DOWN, TRIM, rim)
-    if params.roof == "FLAT":
+    if slopes is None:
         mesh.face([(*p, top) for p in edge], UP, ROOF)
         return
     gables = gable_edges(edge) if params.roof == "GABLE" else set()
     slope = math.tan(math.radians(params.roof_pitch))
-    for i, corners in roof_slopes(edge, gables):
+    for i, corners in slopes:
         a, b = edge[i], edge[(i + 1) % n]
         outward = (b[1] - a[1], a[0] - b[0], 0.0) if i in gables else UP
         points = [(x, y, top + h * slope) for x, y, h in corners]

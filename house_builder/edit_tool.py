@@ -20,7 +20,8 @@ from .viewport_tool import (
     DIGITS, DRAG_PIXELS, NAVIGATION, REACH_PIXELS, ViewportTool, box_lines, is_tool_running,
 )
 from .wall_edit import (
-    move_point, move_wall, normal_of, snap_corner, snap_offset, snap_split, straight_run,
+    largest_radius, move_point, move_wall, normal_of, radius_at, round_corner, snap_corner,
+    snap_offset, snap_split, straight_run,
 )
 
 GOOD = (0.45, 0.8, 1.0, 1.0)
@@ -36,6 +37,8 @@ MODES = (
      "VERTEXSEL", "Click or drag a corner"),
     ("SPLIT", "Add Corner", "Click a wall to add a corner there. Then parts of the wall can move "
      "on their own", "MOD_EDGESPLIT", "Click where the corner should go"),
+    ("ROUND", "Round Corner", "Click or drag a corner to turn it into a curve. Drag it back to make "
+     "it sharp again", "SPHERECURVE", "Drag a corner inwards to round it"),
     ("REMOVE", "Remove Wall", "Click walls to remove them, with their doors and windows",
      "TRASH", "Click a wall to remove it"),
     ("SIZE", "Set Wall Size", "Click walls to give them the height and width in this panel",
@@ -94,7 +97,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
             return self.keep_going(context)
         if self.region_under(event) is None and self.pressed is None:
             return {"PASS_THROUGH"}  # Over a panel.
-        typing = self.held and self.mode == "MOVE" and event.type in DIGITS
+        typing = self.held and self.mode in {"MOVE", "ROUND"} and event.type in DIGITS
         if event.type in NAVIGATION and not typing:
             return {"PASS_THROUGH"}
         press = event.value == "PRESS"
@@ -138,14 +141,28 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
             return
         self.wall = self.corner = self.spot = None
         self.message = ""
-        if self.mode == "CORNER":
+        if self.mode in {"CORNER", "ROUND"}:
             self.find_corner(event)
+        if self.corner is not None:
+            if self.mode == "ROUND" and self.plan.bend(self.corner) is None:
+                self.message = "Only a corner where two walls meet can be round"
             return
         found = self.find_wall(event)
         if found is None:
             return
-        building, layout, self.wall, along, z, _side = found
-        self.building, self.plan = building.name, layout.plan
+        building, layout, wall, along, z, _side = found
+        self.building, self.plan = building.name, layout.source
+        if wall >= layout.straight:
+            self.corner = next(i for i, pieces in layout.curves.items() if wall in pieces)
+            top = self.plan.walls[self.plan.bend(self.corner)[0]].height
+            self.grab = (0, top if z is None else z)
+            if self.mode not in {"CORNER", "ROUND"}:
+                self.message = "This is a rounded corner. Make it sharp with Round Corner first"
+            return
+        if self.mode in {"CORNER", "ROUND"}:
+            return
+        self.wall = wall
+        along = layout.along_source(wall, along)
         self.grab = (along, z)
         if self.mode == "SPLIT":
             settings = context.scene.house_builder_wall
@@ -158,8 +175,8 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
 
     def is_taken(self, building, layout):
         """Whether the new corner would run through a door or window."""
-        wall = self.plan.walls[self.wall]
-        along = segment_position(self.spot, *self.plan.ends(wall))[0]
+        wall = layout.plan.walls[self.wall]
+        along = segment_position(self.spot, *layout.plan.ends(wall))[0]
         placed = place(layout, [objects.read(o) for o in objects.objects_of(building)])
         for p in placed:
             if p and p.wall == self.wall and not p.problem:
@@ -207,7 +224,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
             self.put_down()
         elif building is None or self.message:
             return
-        elif self.mode in {"MOVE", "CORNER"}:
+        elif self.mode in {"MOVE", "CORNER", "ROUND"}:
             if (self.wall if self.mode == "MOVE" else self.corner) is not None:
                 self.pick_up(building, event)
         elif self.wall is None:
@@ -244,7 +261,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
         placed = place(Layout(self.plan), [o for o, _ in openings])
         self.held = {
             "openings": openings,
-            "walls": [p.wall if p else None for p in placed],
+            "walls": [p.wall if p and p.wall < len(self.plan.walls) else None for p in placed],
             "edit": None,
         }
         self.pressed = (event.mouse_x, event.mouse_y)
@@ -274,6 +291,21 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
                 offset = snap_offset(self.plan, self.wall, offset, reach, grid)
             self.offset = offset
             edit = move_wall(self.plan, self.wall, offset, alone=event.ctrl)
+        elif self.mode == "ROUND":
+            cursor = self.on_floor(event, frame, z=self.grab[1])
+            if self.typed:
+                try:
+                    radius = float(self.typed) * (0.3048 if is_imperial(context) else 1.0)
+                except ValueError:
+                    return
+            elif cursor is None:
+                return
+            else:
+                radius = radius_at(self.plan, self.corner, cursor)
+                radius = round(radius / grid) * grid if grid else radius
+            radius = min(radius, largest_radius(self.plan, self.corner))
+            edit = round_corner(self.plan, self.corner, radius)
+            self.offset = edit.curves.get(self.corner, 0.0)
         else:
             cursor = self.on_floor(event, frame, z=self.grab[1])
             if cursor is None:
@@ -281,7 +313,8 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
             edit = move_point(self.plan, self.corner,
                               snap_corner(self.plan, self.corner, cursor, reach, grid))
         last = self.held["edit"]
-        if last and (last.ends, last.extra) == (edit.ends, edit.extra):
+        if last and (last.ends, last.extra, last.curves) == (
+                edit.ends, edit.extra, edit.curves):
             return
         self.held["edit"] = edit
         self.show(building, edit)
@@ -322,7 +355,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
         for obj, opening in zip(present, moved):
             objects.relocate(obj, opening)
         try:
-            rebuild(building, edit.result())
+            rebuild(building, edit.result(), draft=True)
         except ValueError as error:
             self.message = str(error)
             return
@@ -348,6 +381,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
         self.typed = self.note = ""
         self.wall = self.corner = None
         self.plan = edit.result()
+        rebuild(building, self.plan)
 
     def put_back(self):
         if not self.held:
@@ -407,14 +441,19 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
         if self.held and self.mode == "MOVE":
             keys += [("EVENT_RETURN", "Type a distance, then Enter"),
                      ("EVENT_CTRL", "Only this piece")]
-        if self.mode in {"MOVE", "CORNER", "SPLIT"}:
+        if self.held and self.mode == "ROUND":
+            keys.append(("EVENT_RETURN", "Type a radius, then Enter"))
+        if self.mode in {"MOVE", "CORNER", "SPLIT", "ROUND"}:
             keys.append(("EVENT_SHIFT", "No snapping"))
         keys += [("EVENT_M", "Measurements"),
                  ("EVENT_ESC", "Put back" if self.held else "Finish")]
         self.set_keys(context, keys)
         parts = [label]
         if self.typed:
-            parts.append(f"Distance: {self.typed}_")
+            parts.append(f"{'Radius' if self.mode == 'ROUND' else 'Distance'}: {self.typed}_")
+        elif self.held and self.mode == "ROUND":
+            parts.append(f"Radius {format_length(self.offset, is_imperial(context))}"
+                         if self.offset else "Sharp corner")
         elif self.held and self.mode == "MOVE":
             parts.append(format_length(abs(self.offset), is_imperial(context)))
         elif not self.held:
@@ -457,7 +496,14 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
             else:
                 for index in walls:
                     outline(index, ends[index], color, size)
-        if self.corner is not None:
+        if self.corner is not None and self.held and self.mode == "ROUND":
+            return  # The curve itself shows the result.
+        if self.corner is not None and self.corner in self.plan.curves and not self.held:
+            flat, curves = self.plan.flattened()
+            for index in curves.get(self.corner, ()):
+                w = flat.walls[index]
+                draw(box_lines(*flat.ends(w), w.thickness + 0.04, w.height + 0.02), color)
+        elif self.corner is not None:
             walls = [i for i, w in enumerate(self.plan.walls) if self.corner in (w.a, w.b)]
             wall = self.plan.walls[walls[0]]
             point = ends[walls[0]][0 if wall.a == self.corner else 1]

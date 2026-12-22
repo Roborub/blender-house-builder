@@ -347,3 +347,32 @@ def test_exported_doors_stay_in_place(building, window, door, tmp_path, engine):
 def test_design_pictures_differ(kind):
     pictures = [icons.picture(p, 48).tobytes() for _, _, _, p in DESIGNS[kind]]
     assert len(set(pictures)) == len(pictures)
+
+
+def test_curves_are_stored_with_the_plan(building, window):
+    from house_builder.plan import Layout
+
+    source = plan_object(building)
+    plan = read_plan(source)
+    corner = plan.points.index((4, 0))
+    plan.curves[corner] = 1.0
+    faces = wall_faces(building)
+    rebuild(building, plan)
+    again = read_plan(source)
+    assert [again.points[i] for i in again.curves] == [(4, 0)] and wall_faces(building) > faces + 20
+    assert window.location.x == pytest.approx(2)
+    assert not window[opening_objects.PROBLEM_KEY]
+    source.house_builder.curve_steps = 4
+    assert len(next(iter(Layout(read_plan(source)).curves.values()))) == 4
+
+    # The window keeps its place on a wall that starts at the curve.
+    position = window.house_builder_window.position
+    bpy.ops.house_builder.edit_plan()
+    bpy.ops.house_builder.edit_plan()
+    assert window.house_builder_window.position == pytest.approx(position)
+    window.house_builder_window.position = position + 0.2
+    assert window.location.x == pytest.approx(2.2) or window.location.x == pytest.approx(1.8)
+    plan = read_plan(source)
+    plan.curves = {i: 3.0 for i in plan.curves}
+    rebuild(building, plan)
+    assert "straight" in window[opening_objects.PROBLEM_KEY]

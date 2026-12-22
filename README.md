@@ -46,11 +46,18 @@ will do.
 | Move Wall | Click or drag a wall to move it sideways. Everything connected to it stretches along, doors and windows included. Type a distance for an exact move, or hold Ctrl to move only the piece under the mouse |
 | Move Corner | Click or drag a corner or the end of a wall. Drop it on another one to join them |
 | Add Corner | Click a wall to split it, so that its parts can move on their own |
+| Round Corner | Drag a corner inwards to turn it into a curve, or type a radius. Drag it back to make it sharp again |
 | Remove Wall | Click walls to remove them, with their doors and windows |
 | Set Wall Size | Click walls to give them the panel's height and width |
 
 While moving, Esc puts everything back. Otherwise it finishes, and Ctrl + Z undoes the last
 change.
+
+Only corners where two walls meet can be round, and doors and windows need a straight wall.
+**Curve Steps** under **Rooms and Roof** sets how many pieces a curve has. Fewer is lighter for
+a game. Moving or removing walls keeps the curves.
+
+![Rounded corners, with the roof and without](docs/curves.png)
 
 **Measurements** go from the middle of one wall to the middle of the next. They follow the
 scene's units, metric or imperial, and are never exported.
@@ -67,7 +74,7 @@ A building is one plan object with its walls, floor, ceiling, roof and trim as s
 meshes, so a game can hide the roof. Rebuilding replaces those meshes. Restyle the shared
 `M_House_` materials instead of the meshes.
 
-There are no curved walls, upper storeys or LODs yet.
+There are no upper storeys or LODs yet.
 
 ## Add doors and windows
 

@@ -49,8 +49,8 @@ def face_normal(points: list[Vec]) -> Vec:
 class MeshData:
     """Welded vertices plus faces with a material and an island each.
 
-    Faces in one island are coplanar and stay joined in the lightmap. Faces
-    added without an island get their own.
+    Faces in one island are coplanar, or unrolled from a curve, and stay joined in the
+    lightmap. Faces added without an island get their own.
     """
 
     def __init__(self) -> None:
@@ -60,6 +60,7 @@ class MeshData:
         self.islands: list[int] = []
         self._lookup: dict[tuple[int, int, int], int] = {}
         self._island_count = 0
+        self._shifts: dict[int, float] = {}  # Sideways, for faces unrolled from a curve.
 
     def new_island(self) -> int:
         self._island_count += 1
@@ -72,8 +73,15 @@ class MeshData:
             self.vertices.append(p)
         return self._lookup[key]
 
-    def face(self, points: list[Vec], outward: Vec, material: str, island: int | None = None):
-        """Add a flat face, winding it so its normal points along ``outward``."""
+    def face(self, points: list[Vec], outward: Vec, material: str, island: int | None = None,
+             start: float | None = None):
+        """Add a flat face, winding it so its normal points along ``outward``.
+
+        ``start`` is where the texture is, in metres, at the first point.
+        """
+        if start is not None:
+            u = normalize(cross((0.0, 0.0, 1.0), outward))
+            self._shifts[len(self.faces)] = start - dot(points[0], u)
         if dot(face_normal(points), outward) < 0:
             points = points[::-1]
         self.faces.append(tuple(self._vertex(p) for p in points))
@@ -119,7 +127,8 @@ class MeshData:
         else:
             u = normalize(cross((0.0, 0.0, 1.0), n))
             v = cross(n, u)
-        return [(dot(p, u), dot(p, v)) for p in self.points(index)]
+        shift = self._shifts.get(index, 0.0)
+        return [(dot(p, u) + shift, dot(p, v)) for p in self.points(index)]
 
     def tiling_uvs(self, texture_size: float) -> list[list[tuple[float, float]]]:
         """UVs at one constant texel density, for tiling textures."""

@@ -6,7 +6,8 @@ own Edit Mode. The other objects are generated from it and follow it around.
 
 from __future__ import annotations
 
-from dataclasses import fields
+import math
+from dataclasses import fields, replace
 
 import bmesh
 import bpy
@@ -14,13 +15,14 @@ import bpy
 from . import opening_objects as openings
 from .building import PARTS, build_collision, build_parts
 from .building_params import BuildingParams, WallSettings
-from .meshes import ROLE_KEY, add_surface, new_mesh, remove, smooth, swap_mesh, with_role
+from .meshes import SMOOTH_ANGLE, ROLE_KEY, add_surface, new_mesh, remove, smooth, swap_mesh, with_role
 from .openings import place
 from .plan import Layout, Plan, Wall
 from .state import paused
 
 PART_KEY = "house_builder_part"
 HEIGHT, THICKNESS = "wall_height", "wall_thickness"
+CURVE = "curve_radius"  # Stored on the plan's points. 0 is a sharp corner.
 COVERS = ("Ceiling", "Roof")  # What hides the rooms from above.
 
 _open: set[str] = set()  # Buildings without their top, while a tool is at work.
@@ -97,6 +99,8 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
         bm = bmesh.from_edit_mesh(mesh)
         bm.verts.index_update()
         points = [v.co.xy[:] for v in bm.verts]
+        radius = bm.verts.layers.float.get(CURVE)
+        radii = [v[radius] for v in bm.verts] if radius else []
         height = bm.edges.layers.float.get(HEIGHT)
         thickness = bm.edges.layers.float.get(THICKNESS)
         walls = [
@@ -106,6 +110,8 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
         ]
     else:
         points = [v.co.xy[:] for v in mesh.vertices]
+        radius = mesh.attributes.get(CURVE)
+        radii = [d.value for d in radius.data] if radius else []
         sizes = []
         for key in (HEIGHT, THICKNESS):
             attribute = mesh.attributes.get(key)
@@ -114,7 +120,9 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
                 attribute.data.foreach_get("value", values)
             sizes.append([round(v, 5) for v in values])  # Undo single precision.
         walls = [wall(*e.vertices, h, t) for e, h, t in zip(mesh.edges, *sizes)]
-    return Plan.from_walls(points, walls)
+    plan = Plan.from_walls(points, walls, {i: round(r, 5) for i, r in enumerate(radii) if r > 0})
+    plan.curve_steps = obj.house_builder.curve_steps
+    return plan
 
 
 def write_plan(obj, plan: Plan) -> None:
@@ -125,6 +133,8 @@ def write_plan(obj, plan: Plan) -> None:
                         (THICKNESS, [w.thickness for w in plan.walls])):
         attribute = mesh.attributes.get(key) or mesh.attributes.new(key, "FLOAT", "EDGE")
         attribute.data.foreach_set("value", values)
+    radius = mesh.attributes.get(CURVE) or mesh.attributes.new(CURVE, "FLOAT", "POINT")
+    radius.data.foreach_set("value", [plan.curves.get(i, 0.0) for i in range(len(plan.points))])
     openings.number_walls(mesh)
     mesh.update()
 
@@ -133,8 +143,8 @@ def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
     """Regenerate every part. Changes nothing if the plan can't be built.
 
     Without ``plan`` the walls come from the plan object, and doors and windows follow
-    any walls that were moved there. A ``draft`` only refreshes what doors and windows
-    change, without UVs, for previews.
+    any walls that were moved there. A ``draft`` is for previews. It leaves the roof, the
+    ceiling and the collision as they are, and leaves out UVs.
     """
     source = plan_object(collection)
     settings = source.house_builder
@@ -142,6 +152,7 @@ def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
     if plan is None:
         plan = read_plan(source, bpy.context.scene.house_builder_wall.read())
     params = settings.read()
+    plan.curve_steps = params.curve_steps
     layout = Layout(plan)
     objects = openings.objects_of(collection)
     items = [openings.read(o) for o in objects]
@@ -149,14 +160,15 @@ def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
         items = openings.follow_walls(source, objects, items)
     placed = place(layout, items)
     cuts = [p for p in placed if p]
-    parts = build_parts(layout, params, cuts)
+    shown = replace(params, roof="NONE", ceiling=False) if draft else params
+    parts = build_parts(layout, shown, cuts)
     if source.mode != "EDIT":
         write_plan(source, plan)
 
     old = {o[PART_KEY]: o for o in with_role(collection, "PART")}
     for name in PARTS:
         obj = old.pop(name, None)
-        if draft and name not in {"Walls", "Trim"}:
+        if draft and name in COVERS:
             continue
         if name not in parts:
             if obj:
@@ -166,6 +178,9 @@ def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
         add_surface(mesh, parts[name], params.texture_size, uvs=not draft)
         if name == "Trim":
             smooth(mesh)
+        elif layout.curves and name in {"Walls", "Roof"}:
+            pieces = params.curve_steps if name == "Walls" else max(2, params.curve_steps // 2)
+            smooth(mesh, min(SMOOTH_ANGLE, 1.3 * math.pi / 2 / pieces))
         obj = _place(collection, source, obj, mesh, f"PART_{PARTS.index(name)}", name)
         if name in COVERS:
             obj.hide_viewport = collection.name in _open or not settings.show_roof

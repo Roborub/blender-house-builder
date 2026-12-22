@@ -1,7 +1,8 @@
 """A floor plan: points joined by walls. No ``bpy``.
 
 Walls that touch or cross share a point, so the plan is always a planar graph.
-Every loop of walls encloses a room.
+Every loop of walls encloses a room. A corner between two walls can be rounded: the plan
+keeps the sharp corner and a radius, and ``Layout`` turns that into short straight walls.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from dataclasses import dataclass, field, replace
 Point = tuple[float, float]
 
 MERGE_DISTANCE = 0.01  # Points closer than this are the same point.
+INNER_RADIUS = 0.15  # Smallest curve on the inside of a wall, so that trim still fits.
 MITRE_LIMIT = 3.0  # Longest outside corner, in half thicknesses, before it is cut off.
 
 
@@ -66,17 +68,28 @@ def contains(points: list[Point], p: Point) -> bool:
 class Plan:
     points: list[Point] = field(default_factory=list)
     walls: list[Wall] = field(default_factory=list)
+    curves: dict[int, float] = field(default_factory=dict)  # Radius of each rounded corner.
+    curve_steps: int = 12  # Straight pieces in a quarter turn.
 
     @classmethod
-    def from_walls(cls, points, walls) -> "Plan":
+    def from_walls(cls, points, walls, curves=None) -> "Plan":
         """Clean up loose walls: merge close points and split walls where they meet."""
         plan = cls()
         for w in walls:
             plan.add_wall(points[w.a], points[w.b], w.height, w.thickness)
+        used = {i for w in walls for i in (w.a, w.b)}
+        plan.curve_at({points[i]: r for i, r in (curves or {}).items() if i in used})
         return plan
 
+    def curve_at(self, radii: dict[Point, float]) -> None:
+        """Round the corners at these points."""
+        for place, radius in radii.items():
+            for i, p in enumerate(self.points):
+                if radius > 0 and math.dist(p, place) < MERGE_DISTANCE:
+                    self.curves[i] = radius
+
     def copy(self) -> "Plan":
-        return Plan(list(self.points), list(self.walls))
+        return Plan(list(self.points), list(self.walls), dict(self.curves), self.curve_steps)
 
     def ends(self, wall: Wall) -> tuple[Point, Point]:
         return self.points[wall.a], self.points[wall.b]
@@ -114,7 +127,7 @@ class Plan:
     def resized(self, index: int, height: float, thickness: float) -> "Plan":
         walls = list(self.walls)
         walls[index] = replace(walls[index], height=height, thickness=thickness)
-        return Plan(list(self.points), walls)
+        return Plan(list(self.points), walls, dict(self.curves), self.curve_steps)
 
     def remove_wall(self, index: int) -> None:
         """Remove a wall, and rejoin any straight wall it had split in two."""
@@ -134,7 +147,106 @@ class Plan:
                 self.walls.append(replace(first, a=a, b=b))
         used = sorted({i for w in self.walls for i in (w.a, w.b)})
         self.points = [self.points[i] for i in used]
+        self.curves = {
+            used.index(i): r for i, r in self.curves.items()
+            if sum(i in (w.a, w.b) for w in self.walls) > 1
+        }
         self.walls = [replace(w, a=used.index(w.a), b=used.index(w.b)) for w in self.walls]
+
+    def bend(self, point: int) -> tuple[int, int, float] | None:
+        """The two walls at a corner and the angle of the turn, if it can be rounded."""
+        at = [i for i, w in enumerate(self.walls) if point in (w.a, w.b)]
+        if len(at) != 2:
+            return None
+        p = self.points[point]
+        (ax, ay), (bx, by) = (
+            _away(p, self.points[w.a + w.b - point]) for w in (self.walls[i] for i in at)
+        )
+        turn = math.pi - math.atan2(abs(ax * by - ay * bx), ax * bx + ay * by)
+        if not math.radians(3) < turn < math.radians(177):
+            return None
+        return at[0], at[1], turn
+
+    def smallest_radius(self, point: int) -> float:
+        first, second, _ = self.bend(point)
+        thickness = max(self.walls[first].thickness, self.walls[second].thickness)
+        return thickness / 2 + INNER_RADIUS
+
+    def room_for_curves(self, wall: int, rounded) -> float:
+        """The length that curves can take up on a wall, if these corners are ``rounded``.
+
+        The rest is for its sharp corners, and a bit stays straight next to a curve.
+        """
+        w = self.walls[wall]
+        room = self.length(w) - MERGE_DISTANCE
+        for end in (w.a, w.b):
+            bend = self.bend(end)
+            thickest = max(o.thickness for o in self.walls if end in (o.a, o.b))
+            if end in rounded:
+                room -= 0.6 * w.thickness * math.tan(math.pi / 8 / self.curve_steps)
+            elif bend:
+                room -= 0.6 * thickest * math.tan(bend[2] / 2)
+            else:
+                room -= 1.2 * thickest
+        return max(0.0, room)
+
+    def fitting_curves(self) -> dict[int, float]:
+        """The radius that each rounded corner really gets, with room for the others."""
+        curves = {i: r for i, r in self.curves.items() if self.bend(i)}
+        while curves:
+            # How far each curve reaches along its walls.
+            reach = {i: r * math.tan(self.bend(i)[2] / 2) for i, r in curves.items()}
+            result = {}
+            for i, radius in curves.items():
+                share = 1.0
+                for w in self.bend(i)[:2]:
+                    other = self.walls[w].a + self.walls[w].b - i
+                    total = reach[i] + reach.get(other, 0.0)
+                    share = min(share, self.room_for_curves(w, curves) / total)
+                if radius * share >= self.smallest_radius(i) - 1e-6:
+                    result[i] = radius * share
+            if len(result) == len(curves):
+                return result
+            curves = {i: curves[i] for i in result}  # The others leave more or less room.
+        return {}
+
+    def flattened(self) -> tuple["Plan", dict[int, list[int]]]:
+        """The plan with every curve made of short straight walls.
+
+        The straight walls keep their numbers. Also returns the walls of each curve.
+        """
+        curves = self.fitting_curves()
+        if not curves:
+            return self, {}
+        points, walls = list(self.points), list(self.walls)
+        pieces = {}
+        for i, radius in curves.items():
+            first, second, turn = self.bend(i)
+            corner = self.points[i]
+            d0, d1 = (
+                _away(corner, self.points[self.walls[w].a + self.walls[w].b - i])
+                for w in (first, second)
+            )
+            reach = radius * math.tan(turn / 2)
+            start = (corner[0] + d0[0] * reach, corner[1] + d0[1] * reach)
+            side = math.copysign(1.0, d0[0] * d1[1] - d0[1] * d1[0])
+            n = (-d0[1] * side, d0[0] * side)
+            centre = (start[0] + n[0] * radius, start[1] + n[1] * radius)
+            count = max(2, math.ceil(turn / (math.pi / 2) * self.curve_steps - 1e-6))
+            numbers = []
+            for k in range(count + 1):
+                angle = turn * k / count
+                along, out = -math.sin(angle) * radius, -math.cos(angle) * radius
+                points.append((centre[0] + d0[0] * along + n[0] * out,
+                               centre[1] + d0[1] * along + n[1] * out))
+                numbers.append(len(points) - 1)
+            for w, end in ((first, numbers[0]), (second, numbers[-1])):
+                old = walls[w]
+                walls[w] = replace(old, a=end) if old.a == i else replace(old, b=end)
+            tallest = max(self.walls[first], self.walls[second], key=lambda w: w.height)
+            pieces[i] = list(range(len(walls), len(walls) + count))
+            walls += [replace(tallest, a=a, b=b) for a, b in zip(numbers, numbers[1:])]
+        return Plan(points, walls), pieces
 
     def _point(self, p: Point) -> int:
         """The index of the point at ``p``, splitting the wall there if there is one."""
@@ -152,6 +264,12 @@ class Plan:
                 self.walls.append(replace(w, a=new))
                 break
         return new
+
+
+def _away(p: Point, q: Point) -> Point:
+    """The direction from p to q."""
+    length = math.dist(p, q)
+    return ((q[0] - p[0]) / length, (q[1] - p[1]) / length)
 
 
 def nearest_wall(plan: Plan, cursor: Point, reach: float) -> int | None:
@@ -197,9 +315,15 @@ class Layout:
 
     A side ``(w, 0)`` runs along wall ``w`` from a to b, and ``(w, 1)`` runs back.
     ``left[side]`` and ``right[side]`` are the wall's corners where the side starts.
+
+    ``plan`` has its curves made of short walls, which come after the ``straight`` ones
+    of the ``source`` plan. ``curves`` lists the short walls for each rounded corner.
     """
 
     def __init__(self, plan: Plan):
+        self.source = plan
+        self.straight = len(plan.walls)
+        plan, self.curves = plan.flattened()
         self.plan = plan
         self.left: dict[tuple[int, int], Point] = {}
         self.right: dict[tuple[int, int], Point] = {}
@@ -234,6 +358,12 @@ class Layout:
     def start(self, side) -> Point:
         w = self.plan.walls[side[0]]
         return self.plan.points[w.b if side[1] else w.a]
+
+    def along_source(self, wall: int, along: float) -> float:
+        """A distance along a straight wall, measured from the sharp corner it starts at."""
+        a, b = self.plan.ends(self.plan.walls[wall])
+        point = lerp(a, b, along / math.dist(a, b))
+        return segment_position(point, *self.source.ends(self.source.walls[wall]))[0]
 
     def direction(self, side) -> Point:
         a, b = self.start(side), self.start((side[0], 1 - side[1]))
