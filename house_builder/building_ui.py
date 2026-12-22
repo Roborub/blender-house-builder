@@ -10,7 +10,7 @@ from bpy.props import (
     StringProperty,
 )
 
-from . import opening_ui, overlay, room_records
+from . import opening_ui, overlay, room_records, stair_ui
 from .building_params import ROOM_SETTINGS, BuildingParams, WallSettings
 from .draw_tool import HOUSE_OT_draw_walls
 from .edit_tool import MODES, HOUSE_OT_edit_walls
@@ -357,6 +357,9 @@ class HOUSE_PT_building(bpy.types.Panel):
         group("base_trim", "base_size")
         group("middle_trim", "middle_size", "middle_height")
         group("crown_trim", "crown_size")
+        if building and building != ground(building):
+            layout.label(text="Where nothing is below")
+            group("support", "support_size", "support_spacing")
         if settings is whole:
             column = layout.column(align=True)
             column.prop(settings, "curve_steps")
@@ -366,7 +369,7 @@ class HOUSE_PT_building(bpy.types.Panel):
             box = layout.box()
             triangles = sum(
                 len(p.vertices) - 2
-                for role in ("PART", "OPENING", "LEAF")
+                for role in ("PART", "OPENING", "LEAF", "STAIRS")
                 for s in storeys(building) for o in with_role(s, role) for p in o.data.polygons
             )
             box.label(text=f"{triangles} triangles")
@@ -401,11 +404,13 @@ def register():
     bpy.types.Object.house_builder = PointerProperty(type=HouseBuildingSettings)
     bpy.types.Scene.house_builder = PointerProperty(type=HouseExportSettings)
     opening_ui.register()
+    stair_ui.register()
     overlay.register()
 
 
 def unregister():
     overlay.unregister()
+    stair_ui.unregister()
     opening_ui.unregister()
     del bpy.types.Scene.house_builder
     del bpy.types.Object.house_builder

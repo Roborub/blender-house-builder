@@ -12,13 +12,14 @@ from .building_params import BuildingParams
 from .materials import CEILING, FLOOR, PLASTER, ROOF, TRIM, WALL
 from .meshdata import MeshData
 from .openings import Placed, columns, holes_on, reveal, wall_side
-from .plan import Layout, Loop, Plan, area, segment_position
+from .plan import Layout, Loop, Plan, area, contains, segment_position
 from .polygons import (
     clip, convex_hull, convex_pieces, gable_edges, is_simple, mitres, roof_slopes, simplify,
 )
 from .regions import Shape, combine, spread
+from .supports import add_supports, collision as support_collision
 
-PARTS = ("Walls", "Floor", "Ceiling", "Roof", "Trim")
+PARTS = ("Walls", "Floor", "Ceiling", "Roof", "Trim", "Supports")
 UP, DOWN = (0.0, 0.0, 1.0), (0.0, 0.0, -1.0)
 MIN_COLLISION_THICKNESS = 0.1
 
@@ -31,6 +32,14 @@ class Around:
     below: list | None = None  # Rooms with a ceiling in the storey below. None on the ground.
     floor_holes: list = field(default_factory=list)  # Where stairs come up.
     ceiling_holes: list = field(default_factory=list)  # Where stairs go up.
+    lower: list = field(default_factory=list)  # Rooms further down, and the height of their top.
+    ground: float = 0.0  # Height of the ground, below the floor.
+    walls_below: Plan | None = None
+
+    def height_below(self, p) -> float:
+        """What supports stand on at a point: a roof further down, or the ground."""
+        return max((top for outline, top in self.lower if contains(outline, p)),
+                   default=self.ground)
 
 
 def outlines(layout: Layout, styles, switch: str | None = None) -> list:
@@ -82,6 +91,9 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
     if around.below is not None and base < 0:
         _underside(parts["Floor"], layout, styles, base, around)
         _shafts(parts["Floor"], layout, styles, base, around.floor_holes)
+    if around.below is not None:
+        for style, *overhang in _supported(layout, styles, around):
+            add_supports(parts["Supports"], *overhang, style, base, around.height_below)
     if any(s.roof != "NONE" for s in styles):
         if layout.curves:  # Seen from further away, so it can do with fewer faces.
             plan = layout.source.copy()
@@ -109,23 +121,46 @@ def _pieces(shape: Shape) -> list:
     return convex_pieces(shape.points)
 
 
-def overhangs(layout: Layout, styles, below) -> list[tuple[Shape, list[float]]]:
-    """The parts of a storey with nothing below, and how far each edge is from its walls'
-    middle to their outside. Holes in it are where the storey below fills a gap.
+def overhangs(layout: Layout, styles, below, kind=lambda style: True):
+    """The parts of a storey with nothing below, for each ``kind`` of room.
+
+    Each is a kind, a shape, and how far every edge is from the middle of its wall to the
+    outside. Holes in a shape are where the storey below fills a gap.
     """
-    rooms = outlines(layout, styles)
-    found = combine([rooms, below], lambda u: u[0] is not None and u[1] is None or None)
+    rooms = [(r.centre, s) for r, s in zip(layout.rooms, styles) if not _is_nested(layout, r)]
+    found = combine([[outline for outline, _ in rooms], below],
+                    lambda u: kind(rooms[u[0]][1]) if u[0] is not None and u[1] is None else None)
     half_wall = _half_walls(layout)
     result = []
-    for shape in found.get(True, ()):
-        n = len(shape.points)
-        reach = [
-            half_wall(shape.points[i], shape.points[(i + 1) % n])
-            if shape.beside[i][0] is None and shape.beside[i][1] is None else 0.0
-            for i in range(n)
-        ]
-        result.append((shape, reach))
+    for key, shapes in found.items():
+        for shape in shapes:
+            n = len(shape.points)
+            reach = [
+                half_wall(shape.points[i], shape.points[(i + 1) % n])
+                if shape.beside[i] == (None, None) else 0.0 for i in range(n)
+            ]
+            result.append((key, shape, reach))
     return result
+
+
+def _supported(layout: Layout, styles, around: Around):
+    """The overhangs that have supports, as add_supports wants them."""
+    def kind(style):
+        if style.support == "NONE":
+            return None
+        return (style.support, style.support_size, style.support_spacing)
+
+    below = [] if around.walls_below is None else around.walls_below.walls
+    half_below = _half_walls(Layout(around.walls_below)) if below else None
+    for key, shape, reach in overhangs(layout, styles, around.below, kind):
+        style = BuildingParams(support=key[0], support_size=key[1], support_spacing=key[2])
+        outside = [beside == (None, None) for beside in shape.beside]
+        walls = [
+            (p, q, half_below(p, q)) for part in (shape, *shape.holes) if half_below
+            for p, q, beside in zip(part.points, part.points[1:] + part.points[:1], part.beside)
+            if beside[1] is not None
+        ]
+        yield style, shape, reach, outside, walls
 
 
 def _half_walls(layout: Layout):
@@ -142,7 +177,7 @@ def _half_walls(layout: Layout):
 
 def _underside(mesh: MeshData, layout: Layout, styles, base: float, around: Around):
     """The bottom of the floor where rooms hang over the storey below."""
-    for shape, reach in overhangs(layout, styles, around.below):
+    for _, shape, reach in overhangs(layout, styles, around.below):
         outline = spread(shape.points, reach)[0]
         for piece in _pieces(Shape(outline, [], shape.holes)):
             for part in _with_holes(simplify(piece), around.floor_holes):
@@ -184,7 +219,17 @@ def build_collision(layout: Layout, params: BuildingParams, placed: list[Placed]
             floors += [_prism(piece, low, 0.0)
                        for part in _with_holes(simplify(room.points), around.floor_holes)
                        for piece in convex_pieces(part)]
-    return {name: pieces for name, pieces in (("Walls", walls), ("Floor", floors)) if pieces}
+    supports = []
+    if around.below is not None:
+        for style, shape, reach, outside, _ in _supported(layout, styles, around):
+            supports += support_collision(shape, reach, outside, style, base,
+                                          around.height_below, _convex, _prism)
+    found = (("Walls", walls), ("Floor", floors), ("Supports", supports))
+    return {name: pieces for name, pieces in found if pieces}
+
+
+def _convex(shape: Shape) -> list:
+    return [part for piece in _pieces(shape) for part in convex_pieces(piece)]
 
 
 def _wall_collision(layout: Layout, index: int, base: float, placed) -> list[MeshData]:

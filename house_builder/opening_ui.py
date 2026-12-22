@@ -6,7 +6,7 @@ import bpy
 from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, FloatProperty, PointerProperty
 
-from . import icons
+from . import icons, stair_objects
 from . import opening_objects as objects
 from .drawn import all_plans, find_building, plan_object, read_plan, rebuild
 from .opening_params import DESIGNS, DOOR, DOOR_SHAPES, WINDOW, OpeningParams, settings_of
@@ -267,18 +267,24 @@ def draw_settings(layout, settings, placed: bool) -> None:
 # Doors and windows that are deleted with Blender's own Delete
 
 
+def _lost_some(building, source) -> bool:
+    return objects.lost_some(building, source) or stair_objects.lost_some(building, source)
+
+
 def close_holes():
-    """Close the walls where doors and windows were deleted by hand."""
+    """Close walls and floors where doors, windows or stairs were deleted by hand."""
     if is_tool_running(bpy.context):
         return
     for source in all_plans():
         building = find_building(source)
-        if building and objects.lost_some(building, source):
+        if building and _lost_some(building, source):
             objects.drop_broken(building)
+            stair_objects.drop_broken(building)
             try:
                 rebuild(building)
             except ValueError as error:
                 source[objects.COUNT_KEY] = len(objects.objects_of(building))
+                source[stair_objects.COUNT_KEY] = len(stair_objects.objects_of(building))
                 print(f"House Builder: {error}")
 
 
@@ -288,7 +294,7 @@ def _watch(scene, _depsgraph=None):
         return
     for source in all_plans():
         building = find_building(source)
-        if building and objects.lost_some(building, source):
+        if building and _lost_some(building, source):
             bpy.app.timers.register(close_holes, first_interval=0.0)
             return
 

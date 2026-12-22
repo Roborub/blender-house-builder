@@ -36,6 +36,7 @@ def export_building(collection, directory, engine: str = "UNITY") -> Path:
     if engine == "UNREAL":
         # Unreal matches collision to a mesh by the name after UCX_.
         by_part = {(p.parent, p[PART_KEY]): p.name for p in parts}
+        by_part.update({(o.parent, o.name): o.name for o in every("STAIRS")})
         for i, hull in enumerate(hulls):
             if (hull.parent, hull[PART_KEY]) in by_part:
                 names[hull] = f"UCX_{by_part[hull.parent, hull[PART_KEY]]}_{i:02d}"
@@ -44,7 +45,7 @@ def export_building(collection, directory, engine: str = "UNITY") -> Path:
     suffix = "glb" if engine == "GLTF" else "fbx"
     path = directory / f"{bpy.path.clean_name(collection.name)}.{suffix}"
     leaves = every("LEAF")
-    everything = parts + every("OPENING") + leaves + hulls
+    everything = parts + every("STAIRS") + every("OPENING") + leaves + hulls
     # Unity's baked axes come out wrong for children of turned objects, so there the
     # leaves stand next to their door frames. They still turn on their hinges.
     loose = leaves if engine == "UNITY" else []

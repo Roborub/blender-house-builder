@@ -491,3 +491,69 @@ def test_a_storey_keeps_only_the_outside_walls(building):
     assert len(plan_object(storeys(building)[1]).house_builder.rooms) == 1
     assert max(p[0] for p in upper.points) == 4 and len(upper.walls) == 4
     assert list(upper.curves.values()) == [1.0]
+
+
+def test_stairs_open_the_floor_above(building, tmp_path):
+    from house_builder import stair_objects
+    from house_builder.stair_params import StairParams
+    from house_builder.storeys import storeys
+
+    source = plan_object(building)
+    rebuild(building, draw([(0, 0), (6, 0), (6, 6), (0, 6)]))
+    bpy.ops.house_builder.add_storey()
+    first, second = storeys(building)
+
+    def floor_faces():
+        return len(parts(second)["Floor"].data.polygons)
+
+    before = floor_faces()
+    stairs = stair_objects.create(first, source, StairParams(), (2, 0.5), 0.0)
+    rebuild(first)
+    assert floor_faces() > before + 4 and len(parts(first)["Ceiling"].data.polygons) > 1
+    assert world_size(stairs)[2] == pytest.approx(3 + 0.95)
+    assert len(with_role(first, "COLLISION_STAIRS")) == 1
+
+    # Higher walls make them longer.
+    plan = read_plan(source)
+    for i in range(4):
+        plan = plan.resized(i, 3.2, 0.15)
+    rebuild(first, plan)
+    assert world_size(stairs)[2] == pytest.approx(3.5 + 0.95)
+    stairs.house_builder_stairs.shape = "SPIRAL"
+    assert len(with_role(first, "COLLISION_STAIRS")) > 10
+
+    for engine in ("UNITY", "UNREAL", "GLTF"):
+        old = set(bpy.data.objects)
+        path = export_building(second, tmp_path / engine, engine)
+        if path.suffix == ".fbx":
+            bpy.ops.import_scene.fbx(filepath=str(path))
+        else:
+            bpy.ops.import_scene.gltf(filepath=str(path))
+        new = [o for o in bpy.data.objects if o not in old]
+        assert any("Stairs" in o.name and "Collision" not in o.name for o in new)
+        if engine == "UNREAL":
+            assert any(o.name.startswith("UCX_Building_Stairs") for o in new)
+        for o in new:
+            bpy.data.objects.remove(o)
+
+    # Deleting them by hand closes the floor again.
+    bpy.data.objects.remove(stairs)
+    opening_ui.close_holes()
+    assert floor_faces() == before and not with_role(first, "COLLISION_STAIRS")
+
+
+def test_supports_reach_the_ground(building):
+    from house_builder.storeys import storeys
+
+    bpy.ops.house_builder.add_storey()
+    bpy.ops.house_builder.add_storey()
+    first, second, third = storeys(building)
+    rebuild(third, draw([(0, -2), (4, -2), (4, 3), (0, 3)]))
+    plan_object(third).house_builder.support = "PILLARS"
+    bpy.context.view_layer.update()
+    box = world_box(parts(third)["Supports"])
+    assert box[2] == pytest.approx(-0.15) and box[5] == pytest.approx(5.7)
+    assert [o for o in with_role(third, "COLLISION") if o["house_builder_part"] == "Supports"]
+    # Now they stand on the storey in between.
+    rebuild(first, draw([(0, -3), (4, -3), (4, 3), (0, 3)]))
+    assert world_box(parts(third)["Supports"])[2] == pytest.approx(2.7)

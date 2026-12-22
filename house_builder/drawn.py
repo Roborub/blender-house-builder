@@ -13,7 +13,7 @@ import bmesh
 import bpy
 
 from . import opening_objects as openings
-from . import room_records
+from . import room_records, stair_objects
 from .building import (
     PARTS, Around, build_collision, build_parts, outlines,
 )
@@ -22,7 +22,7 @@ from .meshes import SMOOTH_ANGLE, ROLE_KEY, add_surface, new_mesh, remove, smoot
 from .openings import place
 from .plan import Layout, Plan, Wall
 from .state import paused
-from .storeys import (
+from .storeys import (  # noqa: F401
     STOREY_KEY, find_storey as find_building, ground, is_cut_open, neighbours, plan_object, storeys,
 )
 
@@ -215,26 +215,56 @@ def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
     _rebuild(collection, plan, draft)
     if draft:
         return
-    set_levels(collection)
-    for other in neighbours(collection):
-        if other and plan_object(other).mode != "EDIT":
+    if set_levels(collection):  # Stairs got longer or shorter, and so did their openings.
+        _rebuild(collection)
+    stack = storeys(collection)
+    here = stack.index(collection)
+    for other in stack[max(0, here - 1):]:  # Supports may stand on this storey from high up.
+        if other != collection and plan_object(other).mode != "EDIT":
             try:
                 _rebuild(other)
             except ValueError as error:  # Its own walls have a problem, which shows there.
                 print(f"House Builder: {other.name}: {error}")
+    for storey in stack:
+        _sync_stairs(storey)
 
 
-def set_levels(building) -> None:
-    """Stack the storeys: each floor lies on the walls below it."""
+def _sync_stairs(storey) -> None:
+    above = neighbours(storey)[1]
+    plans = [_plan_of(s) if s else None for s in (storey, above)]
+    rise, slab = climb(storey)
+    texture_size = plan_object(storey).house_builder.texture_size
+    stair_objects.sync(storey, plan_object(storey), rise, slab, plans, texture_size)
+
+
+def _plan_of(storey) -> Plan:
+    return read_plan(plan_object(storey)).flattened()[0]
+
+
+def climb(storey) -> tuple[float, float]:
+    """How high stairs go from a storey's floor, and how thick the floor above is."""
+    source = plan_object(storey)
+    above = neighbours(storey)[1]
+    if above is None:
+        return _height(source) + UPPER_FLOOR, UPPER_FLOOR
+    slab = round(plan_object(above).house_builder.floor_thickness, 5)
+    return _height(source) + slab, slab
+
+
+def set_levels(building) -> bool:
+    """Stack the storeys: each floor lies on the walls below it. Returns if any moved."""
     level = 0.0
     before = None
+    moved = False
     for storey in storeys(building):
         source = plan_object(storey)
         if before is not None:
             level += _height(before) + source.house_builder.floor_thickness
             if abs(source.location.z - level) > 1e-5 or source.location.xy.length > 1e-5:
                 source.location = (0.0, 0.0, level)
+                moved = True
         before = source
+    return moved
 
 
 def _height(source) -> float:
@@ -248,9 +278,27 @@ def _around(collection) -> Around:
     around = Around()
     if above:
         around.above = _outlines(above)
+        around.ceiling_holes = stair_objects.holes(collection, *climb(collection))
     if below:
+        around.floor_holes = stair_objects.holes(below, *climb(below))
+        around.walls_below = read_plan(plan_object(below))
+        _look_down(collection, around)
         around.below = _outlines(below, "ceiling")
     return around
+
+
+def _look_down(collection, around: Around) -> None:
+    """Find what supports stand on, as heights from this storey's floor."""
+    stack = storeys(collection)
+    stack = stack[:stack.index(collection)]
+    level = -climb(stack[-1])[0]
+    for i, storey in reversed(list(enumerate(stack))):
+        if i < len(stack) - 1:  # The next one down never has a room below an overhang.
+            level -= climb(storey)[0]
+            top = level + _height(plan_object(storey))
+            around.lower += [(outline, top) for outline in _outlines(storey)]
+    base = plan_object(stack[0]).house_builder
+    around.ground = level - (base.floor_thickness if base.floor else 0.0)
 
 
 def _outlines(collection, switch=None) -> list:
@@ -307,6 +355,8 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
         add_surface(mesh, parts[name], params.texture_size, uvs=not draft)
         if name == "Trim":
             smooth(mesh)
+        elif name == "Supports":
+            smooth(mesh)
         elif layout.curves and name in {"Walls", "Roof"}:
             pieces = params.curve_steps if name == "Walls" else max(2, params.curve_steps // 2)
             smooth(mesh, min(SMOOTH_ANGLE, 1.3 * math.pi / 2 / pieces))
@@ -318,7 +368,8 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
         return
     room_records.write(settings, layout, matches)
     for obj in with_role(collection, "COLLISION"):
-        remove(obj)
+        if obj[ROLE_KEY] != stair_objects.HULL_ROLE:
+            remove(obj)
     hulls = build_collision(layout, params, cuts, styles, around)
     pieces = [(name, piece) for name, group in hulls.items() for piece in group]
     for i, (name, piece) in enumerate(pieces):
