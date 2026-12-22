@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import bpy
 
-from .materials import LOOKS
+from .looks import find
+from .materials import LOOKS, kind_of
 from .meshdata import MeshData
 
 ROLE_KEY = "house_builder_role"
 SMOOTH_ANGLE = 0.6  # Radians.
+_ORDER = list(LOOKS)
 
 
 def with_role(collection, prefix: str) -> list[bpy.types.Object]:
@@ -50,9 +52,11 @@ def smooth(mesh, angle: float = SMOOTH_ANGLE) -> None:
 
 def add_surface(mesh, data: MeshData, texture_size: float, uvs: bool = True):
     """Give a mesh its materials and UV maps. Previews can do without ``uvs``."""
-    used = [m for m in LOOKS if m in data.materials]
+    if not data.faces:
+        return
+    used = sorted(set(data.materials), key=lambda m: (_ORDER.index(kind_of(m)), m))
     for material in used:
-        mesh.materials.append(_material(material))
+        mesh.materials.append(find(material))
     mesh.polygons.foreach_set("material_index", [used.index(m) for m in data.materials])
     maps = () if not uvs else (
         ("UVMap", data.tiling_uvs(texture_size)),
@@ -64,23 +68,3 @@ def add_surface(mesh, data: MeshData, texture_size: float, uvs: bool = True):
     if maps:
         mesh.uv_layers.active_index = 0
     mesh.update()
-
-
-def _material(kind: str):
-    """Materials are shared by all buildings, so editing one restyles them all."""
-    name = f"M_House_{kind}"
-    material = bpy.data.materials.get(name)
-    if material:
-        return material
-    color, roughness, opacity = LOOKS[kind]
-    material = bpy.data.materials.new(name)
-    material.diffuse_color = (*color, opacity)
-    if not material.node_tree:  # Always on from Blender 5.0.
-        material.use_nodes = True
-    shader = next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
-    shader.inputs["Base Color"].default_value = (*color, 1.0)
-    shader.inputs["Roughness"].default_value = roughness
-    if opacity < 1:
-        shader.inputs["Alpha"].default_value = opacity
-        material.surface_render_method = "BLENDED"
-    return material

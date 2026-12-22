@@ -105,7 +105,7 @@ def materials(mesh):
 def test_parts_of_a_simple_room():
     parts = build_parts(Layout(draw(SQUARE)), BuildingParams())
     assert list(parts) == ["Walls", "Floor", "Ceiling", "Roof", "Trim"]
-    assert materials(parts["Walls"]) == {"Wall", "Plaster"}
+    assert materials(parts["Walls"]) == {"ExteriorWall", "Wall"}
     assert {v[2] for v in parts["Floor"].vertices} == {0.0}
     assert {v[2] for v in parts["Ceiling"].vertices} == {2.7}
     assert parts["Ceiling"].normal(0)[2] == -1
@@ -135,7 +135,7 @@ def test_a_room_in_a_room_shares_floor_and_roof():
     assert len(parts["Floor"].faces) == len(parts["Ceiling"].faces) == 3
     roof = [f for i, f in enumerate(parts["Roof"].faces) if parts["Roof"].normal(i)[2] < -0.9]
     assert len(roof) == 4  # One soffit around one outline.
-    assert "Wall" not in {
+    assert "ExteriorWall" not in {
         m for i, m in enumerate(parts["Walls"].materials)
         if all(5.8 < x < 7.2 and 4.3 < y < 5.7 for x, y, _ in parts["Walls"].points(i))
     }

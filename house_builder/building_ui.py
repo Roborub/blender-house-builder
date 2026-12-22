@@ -10,7 +10,7 @@ from bpy.props import (
     StringProperty,
 )
 
-from . import opening_ui, overlay, room_records, stair_ui
+from . import exterior_ui, material_ui, opening_ui, overlay, room_records, stair_ui
 from .building_params import ROOM_SETTINGS, BuildingParams, WallSettings
 from .draw_tool import HOUSE_OT_draw_walls
 from .edit_tool import MODES, HOUSE_OT_edit_walls
@@ -23,6 +23,7 @@ from .drawn import (
     show_covers,
 )
 from .export import ENGINES, export_building
+from .material_ui import draw_material
 from .meshes import with_role
 from .overlay import is_imperial
 from .plan import area
@@ -117,6 +118,7 @@ class HouseRoom(bpy.types.PropertyGroup):
            if f.name in ROOM_SETTINGS},
         "shape": StringProperty(options={"HIDDEN"}),  # The outline, to recognise it by.
     }
+    params = BuildingParams
 
 
 class HouseBuildingSettings(bpy.types.PropertyGroup):
@@ -148,6 +150,8 @@ class HouseBuildingSettings(bpy.types.PropertyGroup):
         ),
     }
 
+    params = BuildingParams
+
     def read(self) -> BuildingParams:
         return read_params(BuildingParams, self)
 
@@ -158,6 +162,12 @@ class HouseExportSettings(bpy.types.PropertyGroup):
         "directory": StringProperty(
             name="Folder", description="Folder for exported files", default="//exports",
             subtype="DIR_PATH",
+        ),
+        "separate_rooms": BoolProperty(
+            name="Separate Rooms",
+            description="Give the walls, floor, ceiling and trim of every room objects of their "
+            "own, so that the game can hide rooms that are out of sight. It stays one file",
+            default=False,
         ),
     }
 
@@ -241,7 +251,8 @@ class HOUSE_OT_export_building(_BuildingOperator, bpy.types.Operator):
         settings = context.scene.house_builder
         if settings.directory.startswith("//") and not bpy.data.filepath:
             raise ValueError("Save the .blend file first, or choose a full export folder")
-        path = export_building(building, bpy.path.abspath(settings.directory), settings.engine)
+        path = export_building(building, bpy.path.abspath(settings.directory), settings.engine,
+                               settings.separate_rooms)
         self.report({"INFO"}, f"Exported {path.name}")
 
 
@@ -342,7 +353,11 @@ class HOUSE_PT_building(bpy.types.Panel):
             whole = settings = context.scene.house_builder_new
             layout.label(text="For new buildings", icon="ADD")
 
-        def group(switch, *names):
+        def material(layout, name):
+            mixed = settings is whole and room_records.differs(whole, name)
+            draw_material(layout, settings, name, "Mixed" if mixed else "")
+
+        def group(switch, *names, look=""):
             column = layout.column(align=True)
             row = column.row(align=True)
             row.prop(settings, switch)
@@ -351,20 +366,24 @@ class HOUSE_PT_building(bpy.types.Panel):
             if getattr(settings, switch) not in (False, "NONE"):
                 for name in names:
                     column.prop(settings, name)
+                if look:
+                    material(column, look)
 
         if settings is whole:
-            group("floor", "floor_thickness")
+            group("floor", "floor_thickness", look="floor_material")
         else:
-            group("floor")
-        group("ceiling")
+            group("floor", look="floor_material")
+        material(layout.column(align=True), "wall_material")
+        group("ceiling", look="ceiling_material")
         pitch = () if settings.roof == "FLAT" else ("roof_pitch",)
-        group("roof", *pitch, "roof_overhang", "roof_thickness")
+        group("roof", *pitch, "roof_overhang", "roof_thickness", look="roof_material")
         group("base_trim", "base_size")
         group("middle_trim", "middle_size", "middle_height")
         group("crown_trim", "crown_size")
+        material(layout.column(align=True), "trim_material")
         if building and building != ground(building):
             layout.label(text="Where nothing is below")
-            group("support", "support_size", "support_spacing")
+            group("support", "support_size", "support_spacing", look="pillar_material")
         if settings is whole:
             column = layout.column(align=True)
             column.prop(settings, "curve_steps")
@@ -374,12 +393,13 @@ class HOUSE_PT_building(bpy.types.Panel):
             box = layout.box()
             triangles = sum(
                 len(p.vertices) - 2
-                for role in ("PART", "OPENING", "LEAF", "STAIRS")
+                for role in ("PART", "OPENING", "LEAF", "STAIRS", "EXTERIOR")
                 for s in storeys(building) for o in with_role(s, role) for p in o.data.polygons
             )
             box.label(text=f"{triangles} triangles")
             box.prop(context.scene.house_builder, "engine")
             box.prop(context.scene.house_builder, "directory")
+            box.prop(context.scene.house_builder, "separate_rooms")
             box.operator(HOUSE_OT_export_building.bl_idname, icon="EXPORT")
 
 
@@ -410,11 +430,15 @@ def register():
     bpy.types.Scene.house_builder = PointerProperty(type=HouseExportSettings)
     opening_ui.register()
     stair_ui.register()
+    exterior_ui.register()
+    material_ui.register()
     overlay.register()
 
 
 def unregister():
     overlay.unregister()
+    material_ui.unregister()
+    exterior_ui.unregister()
     stair_ui.unregister()
     opening_ui.unregister()
     del bpy.types.Scene.house_builder

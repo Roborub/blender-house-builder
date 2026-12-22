@@ -7,20 +7,27 @@ own Edit Mode. The other objects are generated from it and follow it around.
 from __future__ import annotations
 
 import math
-from dataclasses import fields, replace
+from collections import Counter
+from dataclasses import replace
 
 import bmesh
 import bpy
 
+from . import exterior_objects as fixtures
 from . import opening_objects as openings
 from . import room_records, stair_objects
 from .building import (
-    PARTS, Around, build_collision, build_parts, outlines,
+    Around, base_level, build_collision, build_parts, footprint, ground_level, outlines,
 )
-from .building_params import BuildingParams, WallSettings
+from .building_params import WallSettings
+from .exterior_params import ExteriorParams
+from .materials import WALL, choice
 from .meshes import SMOOTH_ANGLE, ROLE_KEY, add_surface, new_mesh, remove, smooth, swap_mesh, with_role
 from .openings import place
+from .parts import OBJECTS, ON_ROOF, divide, hull_object, merge
 from .plan import Layout, Plan, Wall
+from .porch import Site, porch_collision, porch_parts
+from .properties import write_params
 from .state import paused
 from .storeys import (  # noqa: F401
     STOREY_KEY, find_storey as find_building, ground, is_cut_open, neighbours, plan_object, storeys,
@@ -30,7 +37,9 @@ PART_KEY = "house_builder_part"
 HEIGHT, THICKNESS = "wall_height", "wall_thickness"
 CURVE = "curve_radius"  # Stored on the plan's points. 0 is a sharp corner.
 UPPER_FLOOR = 0.3  # Thickness of the floor between two storeys, to start with.
-COVERS = ("Ceiling", "Roof")  # What hides the rooms from above.
+CHIMNEY = "Chimney"  # Made after all storeys, because it goes up through their roofs.
+COVERS = (*ON_ROOF, CHIMNEY)  # What hides the rooms from above.
+ROOM = "room"  # Stored on the faces of parts: the room's place in the list, from 1.
 
 _open: set[str] = set()  # Buildings without their top, while a tool is at work.
 
@@ -57,6 +66,8 @@ def show_covers(collection) -> None:
     for obj in with_role(collection, "PART"):
         if obj[PART_KEY] in COVERS:
             obj.hide_viewport = hide
+    for obj in fixtures.objects_of(collection, "VENT"):
+        obj.hide_viewport = hide
 
 
 def all_plans() -> list[bpy.types.Object]:
@@ -67,7 +78,10 @@ def new_building(matrix, name="Building") -> bpy.types.Collection:
     """An empty building, with the settings that new buildings start with."""
     scene = bpy.context.scene
     collection = _new_storey(scene.collection, name, scene.house_builder_new)
-    plan_object(collection).matrix_world = matrix
+    source = plan_object(collection)
+    source.matrix_world = matrix
+    with paused():
+        write_params(source.house_builder_exterior, scene.house_builder_exterior.read())
     return collection
 
 
@@ -80,8 +94,7 @@ def _new_storey(parent, name, settings):
     plan.hide_render = True
     collection.objects.link(plan)
     with paused():
-        for f in fields(BuildingParams):
-            setattr(plan.house_builder, f.name, getattr(settings, f.name))
+        write_params(plan.house_builder, settings.read())
     return collection
 
 
@@ -227,6 +240,7 @@ def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
                 print(f"House Builder: {other.name}: {error}")
     for storey in stack:
         _sync_stairs(storey)
+    _sync_on_roof(stack)
 
 
 def _sync_stairs(storey) -> None:
@@ -235,6 +249,45 @@ def _sync_stairs(storey) -> None:
     rise, slab = climb(storey)
     texture_size = plan_object(storey).house_builder.texture_size
     stair_objects.sync(storey, plan_object(storey), rise, slab, plans, texture_size)
+
+
+def _sync_on_roof(stack) -> None:
+    """Bring vents, fireplaces and chimneys up to date. They depend on all the roofs."""
+    if not any(fixtures.objects_of(s) for s in stack):
+        for storey in stack:
+            _place_part(storey, CHIMNEY, None)
+        return
+    levels = {s: plan_object(s).location.z if i else 0.0 for i, s in enumerate(stack)}
+    roofs = fixtures.Roofs([
+        (o.data, levels[s]) for s in stack for o in with_role(s, "PART")
+        if o[PART_KEY] in {"Roof", "Gutters"}])
+    for storey in stack:
+        source = plan_object(storey)
+        texture_size = source.house_builder.texture_size
+        for hull in with_role(storey, fixtures.HULL_ROLE):
+            remove(hull)
+        fixtures.sync_vents(storey, levels[storey], roofs, _covers_hidden(storey), texture_size)
+        layout = Layout(_plan_of(storey))
+        placed = place(layout, [openings.read(o) for o in openings.objects_of(storey)])
+        around = _around(storey)
+        ground = around.height_below if around.below is not None else (
+            lambda p, z=_ground(storey, layout, around): z)
+        chimneys, hulls = fixtures.sync_fireplaces(
+            storey, layout, placed, _height(source), levels[storey], roofs, ground, texture_size)
+        _place_part(storey, CHIMNEY, chimneys if chimneys.faces else None)
+        _add_hulls(storey, source, hulls, fixtures.HULL_ROLE)
+
+
+def _ground(storey, layout, around) -> float:
+    settings = plan_object(storey).house_builder
+    params = settings.read()
+    styles = room_records.styles(settings, room_records.match(settings, layout), params)
+    return ground_level(params, styles, exterior_of(storey))
+
+
+def exterior_of(collection) -> ExteriorParams:
+    """The outside is the same for all storeys. The ground floor has its settings."""
+    return plan_object(ground(collection)).house_builder_exterior.read()
 
 
 def _plan_of(storey) -> Plan:
@@ -277,7 +330,7 @@ def _around(collection) -> Around:
     below, above = neighbours(collection)
     around = Around()
     if above:
-        around.above = _outlines(above)
+        around.above = _outlines(above) + fixtures.outlines(above)
         around.ceiling_holes = stair_objects.holes(collection, *climb(collection))
     if below:
         around.floor_holes = stair_objects.holes(below, *climb(below))
@@ -298,7 +351,10 @@ def _look_down(collection, around: Around) -> None:
             top = level + _height(plan_object(storey))
             around.lower += [(outline, top) for outline in _outlines(storey)]
     base = plan_object(stack[0]).house_builder
-    around.ground = level - (base.floor_thickness if base.floor else 0.0)
+    exterior = exterior_of(collection)
+    around.ground = level - (
+        exterior.foundation_height if exterior.foundation != "NONE"
+        else base.floor_thickness if base.floor else 0.0)
 
 
 def _outlines(collection, switch=None) -> list:
@@ -310,6 +366,43 @@ def _outlines(collection, switch=None) -> list:
         return []
     styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
     return outlines(layout, styles, switch)
+
+
+def _footprint(collection) -> list:
+    try:
+        return footprint(Layout(read_plan(plan_object(collection))))
+    except ValueError:
+        return []
+
+
+def _site(collection, layout, params, styles, around, exterior) -> Site:
+    """What porches and steps of a storey stand next to."""
+    below, above = neighbours(collection)
+    base = base_level(params, styles, around, exterior)
+    base = base if base < 0 else -0.15
+    site = Site(
+        house=footprint(layout), walls=[(*layout.plan.ends(w), w.thickness / 2)
+                                        for w in layout.plan.walls],
+        base=base, ledge=exterior.foundation_ledge if exterior.foundation == "SOLID" else 0.0,
+        ceiling=max((w.height for w in layout.plan.walls), default=2.7),
+        roof=Counter(styles or [params]).most_common(1)[0][0],
+        outer=choice(WALL, params.outside_material), exterior=exterior)
+    if above:
+        site.above = _footprint(above)
+    if below:
+        site.below, site.height_below = _footprint(below), around.height_below
+    else:
+        site.ground = min(base, ground_level(params, styles, exterior))
+    return site
+
+
+def site_of(collection) -> Site:
+    """The same, for tools that show where something will go."""
+    settings = plan_object(collection).house_builder
+    params = settings.read()
+    layout = Layout(read_plan(plan_object(collection)))
+    styles = room_records.styles(settings, room_records.match(settings, layout), params)
+    return _site(collection, layout, params, styles, _around(collection), exterior_of(collection))
 
 
 def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
@@ -338,52 +431,102 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
     if draft:
         styles = [replace(s, roof="NONE", ceiling=False) for s in styles]
     around = _around(collection)
-    parts = build_parts(layout, params, cuts, styles, around)
+    exterior = exterior_of(collection)
+    site = _site(collection, layout, params, styles, around, exterior)
+    porches = [(o, fixtures.outline_of(o), fixtures.read(o))
+               for o in fixtures.objects_of(collection, "PORCH")]
+    fixtures.place_steps(collection, site)
+    around.porches = [outline for _, outline, _ in porches]
+    around.steps = [point for point, _ in site.steps]
+    parts = build_parts(layout, params, cuts, styles, around, exterior)
+    for obj, outline, chosen in porches:
+        made = porch_parts(outline, chosen, site)
+        fixtures.dress(obj, made.pop("Deck"), params.texture_size)
+        merge(parts, made)
+    parts = divide(parts)
     if source.mode != "EDIT":
         write_plan(source, plan)
+    if not draft:
+        room_records.write(settings, layout, matches)
+    numbers = [0 if i is None else i + 1 for i, _ in room_records.match(settings, layout)]
 
     old = {o[PART_KEY]: o for o in with_role(collection, "PART")}
-    for name in PARTS:
-        obj = old.pop(name, None)
+    for name in OBJECTS:
         if draft and name in COVERS:
             continue
         if name not in parts:
-            if obj:
-                remove(obj)
+            if name in old:
+                remove(old[name])
             continue
-        mesh = new_mesh(f"{collection.name}_{name}", parts[name])
-        add_surface(mesh, parts[name], params.texture_size, uvs=not draft)
-        if name == "Trim":
+        data = parts[name]
+        mesh = new_mesh(f"{collection.name}_{name}", data)
+        add_surface(mesh, data, params.texture_size, uvs=not draft)
+        if any(room >= 0 for room in data.rooms):
+            mesh.attributes.new(ROOM, "INT", "FACE").data.foreach_set(
+                "value", [numbers[room] if room >= 0 else 0 for room in data.rooms])
+        if name in {"Trim", "Supports", "Gutters", "Railings", "Steps"}:
             smooth(mesh)
-        elif name == "Supports":
-            smooth(mesh)
-        elif layout.curves and name in {"Walls", "Roof"}:
-            pieces = params.curve_steps if name == "Walls" else max(2, params.curve_steps // 2)
+        elif layout.curves and name in _CURVED:
+            pieces = params.curve_steps
+            if name in {"Roof", "RoofTrim"}:
+                pieces = max(2, pieces // 2)
             smooth(mesh, min(SMOOTH_ANGLE, 1.3 * math.pi / 2 / pieces))
-        obj = _place(collection, source, obj, mesh, f"PART_{PARTS.index(name)}", name)
-        if name in COVERS:
-            obj.hide_viewport = _covers_hidden(collection)
+        _place(collection, source, old.get(name), mesh, name)
+    show_covers(collection)
     openings.sync(collection, source, layout, objects, placed, params.texture_size, draft)
     if draft:
         return
-    room_records.write(settings, layout, matches)
+    hulls = [(hull_object(name, parts), piece)
+             for name, group in build_collision(
+                 layout, params, cuts, styles, around, exterior).items() for piece in group]
+    for obj, outline, chosen in porches:
+        hulls += [(obj.name, piece) for piece in porch_collision(outline, chosen, site)]
+    if around.below is None:
+        hulls += fixtures.sync_steps(collection, -site.ground, params.texture_size)
+    fixtures.note_count(collection, source)
     for obj in with_role(collection, "COLLISION"):
-        if obj[ROLE_KEY] != stair_objects.HULL_ROLE:
+        if obj[ROLE_KEY] not in {stair_objects.HULL_ROLE, fixtures.HULL_ROLE}:
             remove(obj)
-    hulls = build_collision(layout, params, cuts, styles, around)
-    pieces = [(name, piece) for name, group in hulls.items() for piece in group]
-    for i, (name, piece) in enumerate(pieces):
-        mesh = new_mesh(f"{collection.name}_Collision_{i:02d}", piece)
-        obj = _place(collection, source, None, mesh, f"COLLISION_{i:03d}", name)
+    _add_hulls(collection, source, hulls, "COLLISION")
+
+
+_CURVED = {"Walls", "ExteriorWalls", "Roof", "RoofTrim", "Foundation", "Siding", "ExteriorTrim"}
+
+
+def _add_hulls(collection, source, hulls, role: str) -> None:
+    """Add collision: pairs of the part or object that it belongs to, and a convex mesh."""
+    word = role.title().replace("_", "")
+    for i, (name, piece) in enumerate(hulls):
+        mesh = new_mesh(f"{collection.name}_{word}_{i:02d}", piece)
+        obj = bpy.data.objects.new(mesh.name, mesh)
+        obj[ROLE_KEY] = role if role != "COLLISION" else f"{role}_{i:03d}"
+        obj[PART_KEY] = name
+        obj.parent = source
+        collection.objects.link(obj)
         obj.display_type = "WIRE"
         obj.hide_viewport = obj.hide_render = True
 
 
-def _place(collection, source, obj, mesh, role, part):
+def _place_part(collection, name: str, data) -> None:
+    """Give a storey a part that _rebuild leaves alone, or take it away."""
+    source = plan_object(collection)
+    old = next((o for o in with_role(collection, "PART") if o[PART_KEY] == name), None)
+    if data is None:
+        if old:
+            remove(old)
+        return
+    mesh = new_mesh(f"{collection.name}_{name}", data)
+    add_surface(mesh, data, source.house_builder.texture_size)
+    smooth(mesh)
+    _place(collection, source, old, mesh, name).hide_viewport = _covers_hidden(collection)
+
+
+def _place(collection, source, obj, mesh, part):
     """Give a part its new mesh, keeping the object if there already is one."""
     if obj is None:
         obj = bpy.data.objects.new(mesh.name, mesh)
-        obj[ROLE_KEY], obj[PART_KEY] = role, part
+        order = [*OBJECTS, CHIMNEY].index(part)
+        obj[ROLE_KEY], obj[PART_KEY] = f"PART_{order:02d}", part
         obj.parent = source
         collection.objects.link(obj)
         return obj

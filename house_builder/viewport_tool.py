@@ -174,7 +174,7 @@ def is_tool_running(context) -> bool:
     """Whether a tool is running. Asks Blender, in case it ended with an error."""
     names = {"HOUSE_BUILDER_OT_draw_walls", "HOUSE_BUILDER_OT_edit_walls",
              "HOUSE_BUILDER_OT_place_opening", "HOUSE_BUILDER_OT_pick_room",
-             "HOUSE_BUILDER_OT_place_stairs"}
+             "HOUSE_BUILDER_OT_place_stairs", "HOUSE_BUILDER_OT_exterior"}
     return ViewportTool.active is not None and any(
         operator.bl_idname in names
         for window in context.window_manager.windows for operator in window.modal_operators

@@ -192,7 +192,7 @@ def stair_mesh(params: StairParams, rise: float, slab: float, beside=None, besid
     beside = beside or (lambda p: False)
     beside_top = beside_top or (lambda p: False)
     if params.build == "SOLID":
-        _solid(mesh, stairs)
+        solid_steps(mesh, stairs)
     else:
         _boards(mesh, stairs, params)
     if params.shape == "SPIRAL":
@@ -201,7 +201,7 @@ def stair_mesh(params: StairParams, rise: float, slab: float, beside=None, besid
     if params.railing != "NONE":
         for wanted, side in ((params.railing_left, "left"), (params.railing_right, "right")):
             if wanted:
-                _side_railing(mesh, stairs, params, side, beside)
+                side_railing(mesh, stairs, params, side, beside)
         if params.railing_top:
             for hole in opening(stairs, params, slab):
                 _top_railing(mesh, stairs, params, hole, beside_top)
@@ -222,7 +222,7 @@ def _key(p):
     return (round(p[0], 4), round(p[1], 4))
 
 
-def _solid(mesh, stairs: Stairs):
+def solid_steps(mesh, stairs: Stairs):
     """Steps that reach down to the floor, as one closed block."""
     levels: dict = {}
     for step in stairs.steps:
@@ -334,7 +334,7 @@ def _above(polygon, low):
 # Railings
 
 
-def _side_railing(mesh, stairs: Stairs, params: StairParams, side: str, beside):
+def side_railing(mesh, stairs: Stairs, params: StairParams, side: str, beside):
     """A railing along one side. It follows the middle of every step."""
     runs: list[list] = [[]]
     for step in stairs.steps:
@@ -358,7 +358,7 @@ def _side_railing(mesh, stairs: Stairs, params: StairParams, side: str, beside):
             runs[-1].append((line[-1], stairs.rise))
     for run in runs:
         for part in _free_parts(run, beside):
-            _railing(mesh, part, params)
+            railing(mesh, part, params)
 
 
 def _free_parts(run, beside):
@@ -442,19 +442,19 @@ def _top_railing(mesh, stairs: Stairs, params: StairParams, hole, beside):
     if len(run) > 1:
         parts.append(run)
     for part in parts:
-        _railing(mesh, part, params, level=True)
+        railing(mesh, part, params, level=True)
 
 
-def _railing(mesh, run, params: StairParams, level=False):
+def railing(mesh, run, params: StairParams, level=False):
     """A handrail with what is below it, along points with the height of the floor."""
     points = [p for p, _ in run]
     floors = [z for _, z in run]
     height = params.railing_height
     material = METAL if params.railing == "GLASS" else FLOOR
     tops = [z + height for z in floors]
-    _strip(mesh, points, [z - RAIL[1] for z in tops], tops, RAIL[0], material)
+    strip(mesh, points, [z - RAIL[1] for z in tops], tops, RAIL[0], material)
     if params.railing == "SOLID":
-        _strip(mesh, points, floors, [z - RAIL[1] for z in tops], 0.08 if level else 0.06, PLASTER)
+        strip(mesh, points, floors, [z - RAIL[1] for z in tops], 0.08 if level else 0.06, PLASTER)
         return
     ends = {0, len(points) - 1}
     for i, (p, z) in enumerate(run):
@@ -462,7 +462,7 @@ def _railing(mesh, run, params: StairParams, level=False):
             size = 0.05 if i in ends else 0.025
             _post(mesh, _square(p, size), z, z + height - RAIL[1], material if i in ends else TRIM)
     if params.railing == "GLASS":
-        _strip(mesh, points, [z + 0.12 for z in floors], [z - 0.12 for z in tops], 0.012, GLASS)
+        strip(mesh, points, [z + 0.12 for z in floors], [z - 0.12 for z in tops], 0.012, GLASS)
         return
     for (p, z0), (q, z1) in zip(run, run[1:]):  # Long level pieces need more posts.
         if abs(z1 - z0) > 1e-4:
@@ -472,7 +472,7 @@ def _railing(mesh, run, params: StairParams, level=False):
             _post(mesh, _square(_part(p, q, k / count), 0.025), z0, z0 + height - RAIL[1], TRIM)
 
 
-def _strip(mesh, points, lows, highs, width, material):
+def strip(mesh, points, lows, highs, width, material):
     """A closed bar along a line, from ``lows`` to ``highs`` at each point."""
     normals = []
     for a, b in zip(points, points[1:]):

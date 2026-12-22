@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import math
 
-from .materials import PLASTER, TRIM, WALL
+from .materials import PILLAR, WALL
 from .meshdata import MeshData
 from .plan import Point
 from .regions import Shape, spread
+from .solids import pillar, slab, square
 
-UP, DOWN = (0.0, 0.0, 1.0), (0.0, 0.0, -1.0)
 SHARP = math.radians(30)  # Corners sharper than this get a pillar of their own.
 LONGEST = 1.2  # How far brackets reach out.
 ON_PILLARS = {"PILLARS", "POSTS", "ARCHES"}
@@ -29,7 +29,7 @@ def add_supports(mesh: MeshData, shape: Shape, reach: list[float], outside: list
         for places in pillar_rows(shape, reach, outside, size, style.support_spacing):
             for p, stands in places:
                 if stands:
-                    _pillar(mesh, p, size, ground(p), top, round_shaft=kind == "PILLARS")
+                    pillar(mesh, p, size, ground(p), top, round_shaft=kind == "PILLARS")
             if kind == "ARCHES":
                 for (p, a), (q, b) in zip(places, places[1:]):
                     _arch(mesh, p, q, size, a, b, max(ground(p), ground(q)), top)
@@ -123,52 +123,6 @@ def _evenly(points, spacing):
     return result
 
 
-def _ring(p, radius, count=16):
-    return [(p[0] + radius * math.cos(math.tau * i / count),
-             p[1] + radius * math.sin(math.tau * i / count)) for i in range(count)]
-
-
-def _square(p, size):
-    h = size / 2
-    return [(p[0] - h, p[1] - h), (p[0] + h, p[1] - h), (p[0] + h, p[1] + h), (p[0] - h, p[1] + h)]
-
-
-def _block(mesh, outline, low, high, material, ends=(True, True)):
-    if ends[0]:
-        mesh.face([(*p, low) for p in outline], DOWN, material)
-    if ends[1]:
-        mesh.face([(*p, high) for p in outline], UP, material)
-    for a, b in zip(outline, outline[1:] + outline[:1]):
-        mesh.face([(*a, low), (*b, low), (*b, high), (*a, high)],
-                  (b[1] - a[1], a[0] - b[0], 0.0), material)
-
-
-def _pillar(mesh, p, size, low, high, round_shaft):
-    """A shaft with a foot and a head. All three touch, so only the rims are open."""
-    if high - low < 0.05:
-        return
-    end = min(size * 0.5, (high - low) / 4)
-    _block(mesh, _square(p, size), low, low + end, TRIM, (False, True))
-    shaft = _ring(p, size * 0.38) if round_shaft else _square(p, size * 0.75)
-    _block(mesh, shaft, low + end, high - end, TRIM, (False, False))
-    _block(mesh, _square(p, size), high - end, high, TRIM, (True, False))
-
-
-def _slab(mesh, profile, origin, d, width, material):
-    """An upright plate: a counter-clockwise outline along ``d`` and up, given a width."""
-    n = (-d[1], d[0])
-
-    def at(u, z, s):
-        return (origin[0] + d[0] * u + n[0] * s * width / 2,
-                origin[1] + d[1] * u + n[1] * s * width / 2, z)
-
-    for s in (1, -1):
-        mesh.face([at(u, z, s) for u, z in profile], (n[0] * s, n[1] * s, 0.0), material)
-    for (u0, z0), (u1, z1) in zip(profile, profile[1:] + profile[:1]):
-        out = (d[0] * (z1 - z0), d[1] * (z1 - z0), u0 - u1)
-        mesh.face([at(u0, z0, 1), at(u0, z0, -1), at(u1, z1, -1), at(u1, z1, 1)], out, material)
-
-
 def _arch(mesh, p, q, size, from_pillar, to_pillar, low, high):
     """The wall between two pillars, with a round arch cut out of it."""
     length = math.dist(p, q)
@@ -182,7 +136,7 @@ def _arch(mesh, p, q, size, from_pillar, to_pillar, low, high):
     middle = (u0 + u1) / 2
     arc = [(middle - (u1 - u0) / 2 * math.cos(math.pi * i / 12),
             crown - rise + rise * math.sin(math.pi * i / 12)) for i in range(13)]
-    _slab(mesh, [(u1, high), (u0, high), *arc], p, d, size * 0.7, PLASTER)
+    slab(mesh, [(u1, high), (u0, high), *arc], p, d, size * 0.7, PILLAR)
 
 
 def _along_wall(mesh, shape, reach, p, q, half, style, top, ground):
@@ -208,8 +162,8 @@ def _along_wall(mesh, shape, reach, p, q, half, style, top, ground):
         if style.support == "BEAMS":
             out = depth - 0.05
             high = min(width * 1.4, room)
-            _slab(mesh, [(0, top - high), (out - high / 2, top - high), (out, top - high / 2),
-                         (out, top), (0, top)], wall, n, width, TRIM)
+            slab(mesh, [(0, top - high), (out - high / 2, top - high), (out, top - high / 2),
+                         (out, top), (0, top)], wall, n, width, PILLAR)
             continue
         out = min(depth - 0.05, LONGEST)
         tall = min(out, room, LONGEST)
@@ -217,17 +171,17 @@ def _along_wall(mesh, shape, reach, p, q, half, style, top, ground):
             curve = [(out - out * math.sin(math.pi / 2 * i / 8) * 0.85,
                       top - tall * 0.2 - tall * 0.8 * (1 - math.cos(math.pi / 2 * i / 8)))
                      for i in range(9)]
-            _slab(mesh, [(0, top), (0, top - tall), *curve[::-1], (out, top)], wall, n,
-                  width * 1.5, TRIM)
+            slab(mesh, [(0, top), (0, top - tall), *curve[::-1], (out, top)], wall, n,
+                  width * 1.5, PILLAR)
             continue
         beam = width
-        _slab(mesh, [(0, top - beam), (out, top - beam), (out, top), (0, top)], wall, n, width, TRIM)
-        _slab(mesh, [(0, top - tall), (beam, top - tall), (beam, top - beam), (0, top - beam)],
-              wall, n, width, TRIM)
+        slab(mesh, [(0, top - beam), (out, top - beam), (out, top), (0, top)], wall, n, width, PILLAR)
+        slab(mesh, [(0, top - tall), (beam, top - tall), (beam, top - beam), (0, top - beam)],
+              wall, n, width, PILLAR)
         a = beam * 0.7  # The slanted brace, cut to fit the other two.
-        _slab(mesh, [(beam, top - tall + 0.05), (out - 0.05, top - beam),
+        slab(mesh, [(beam, top - tall + 0.05), (out - 0.05, top - beam),
                      (out - 0.05 - a * 1.4, top - beam), (beam, top - tall + 0.05 + a * 1.4)],
-              wall, n, width * 0.8, TRIM)
+              wall, n, width * 0.8, PILLAR)
 
 
 def _depth(shape, reach, p, n) -> float:
@@ -251,7 +205,7 @@ def collision(shape: Shape, reach, outside, style, top, ground, pieces, prism) -
     """Convex pieces for what a character can walk into."""
     if style.support in ON_PILLARS:
         return [
-            prism(_square(p, style.support_size), ground(p), top)
+            prism(square(p, style.support_size), ground(p), top)
             for row in pillar_rows(shape, reach, outside, style.support_size,
                                    style.support_spacing)
             for p, stands in row if stands and top - ground(p) > 0.05

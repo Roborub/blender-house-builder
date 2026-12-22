@@ -7,12 +7,13 @@ its own. The rebuild opens the ceiling and the floor above it.
 from __future__ import annotations
 
 import math
-from dataclasses import fields
 
 import bpy
 
+from .materials import choices
 from .meshes import ROLE_KEY, add_surface, new_mesh, remove, swap_mesh, with_role
 from .plan import Plan, Point, segment_position
+from .properties import write_params
 from .stair_params import StairParams
 from .stairs import layout, opening, stair_collision, stair_mesh
 from .state import paused
@@ -34,8 +35,7 @@ def objects_of(storey) -> list[bpy.types.Object]:
 
 def write_settings(group, params: StairParams) -> None:
     with paused():
-        for f in fields(StairParams):
-            setattr(group, f.name, getattr(params, f.name))
+        write_params(group, params)
 
 
 def create(storey, source, params: StairParams, point: Point, angle: float) -> bpy.types.Object:
@@ -115,6 +115,7 @@ def sync(storey, source, rise, slab, plans: list[Plan | None], texture_size) -> 
             continue
         beside = [_beside(plan, place) if plan else None for plan in plans]
         data = stair_mesh(params, rise, slab, *beside)
+        data.paint(choices(params))
         mesh = new_mesh(obj.name, data)
         add_surface(mesh, data, texture_size)
         swap_mesh(obj, mesh)

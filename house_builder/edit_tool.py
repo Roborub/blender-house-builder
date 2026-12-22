@@ -8,6 +8,7 @@ import bpy
 from bpy_extras import view3d_utils
 from mathutils import Vector
 
+from . import exterior_objects as fixtures
 from . import opening_objects as objects
 from .dimensions import format_length
 from .drawn import (
@@ -75,7 +76,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
         self.pressed = None
         self.typed = ""
         self.message = ""
-        self.history = []  # Building names with plans, doors and windows.
+        self.history = []  # Building names with plans, openings and what is outside.
         keep_open([find_building(o).name for o in plans])
         self.begin(context)
         if self.region_under(event):
@@ -244,7 +245,8 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
 
     def change(self, building, plan):
         """Show a finished change, and remember what was there before."""
-        before = (building.name, self.plan, objects.snapshot(building))
+        before = (building.name, self.plan, objects.snapshot(building),
+                  fixtures.snapshot(building))
         try:
             rebuild(building, plan)
         except ValueError as error:
@@ -261,6 +263,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
         placed = place(Layout(self.plan), [o for o, _ in openings])
         self.held = {
             "openings": openings,
+            "fixtures": fixtures.snapshot(building),
             "walls": [p.wall if p and p.wall < len(self.plan.walls) else None for p in placed],
             "edit": None,
         }
@@ -354,6 +357,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
             present = objects.objects_of(building)
         for obj, opening in zip(present, moved):
             objects.relocate(obj, opening)
+        fixtures.move_to(building, fixtures.carried(edit, self.held["fixtures"]))
         try:
             rebuild(building, edit.result(), draft=True)
         except ValueError as error:
@@ -375,7 +379,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
                 return  # Can't stay here.
             self.held = None
             return
-        self.history.append((building.name, self.plan, self.held["openings"]))
+        self.history.append((building.name, self.plan, self.held["openings"], self.held["fixtures"]))
         self.last = building.name
         self.held = self.pressed = None
         self.typed = self.note = ""
@@ -391,7 +395,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
         self.typed = self.message = self.note = ""
         self.wall = self.corner = None
         if held["edit"]:
-            self.restore(self.building, self.plan, held["openings"])
+            self.restore(self.building, self.plan, held["openings"], held["fixtures"])
 
     note = ""
 
@@ -403,10 +407,11 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
             self.wall = self.corner = self.spot = None
 
     @staticmethod
-    def restore(name, plan, openings):
+    def restore(name, plan, openings, outside):
         building = bpy.data.collections.get(name)
         if building:
             objects.restore(building, plan_object(building), openings)
+            fixtures.restore(building, plan_object(building), outside)
             rebuild(building, plan)
 
     # Ending
