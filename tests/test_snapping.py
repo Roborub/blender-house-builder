@@ -40,3 +40,18 @@ def test_nearest_wall():
     plan = draw(SQUARE)
     assert plan.ends(plan.walls[nearest_wall(plan, (3.95, 2), REACH)]) == ((4, 0), (4, 4))
     assert nearest_wall(plan, (2, 2), REACH) is None
+
+
+def test_stairs_stand_against_walls():
+    from house_builder.snapping import snap_outline
+
+    plan = draw(SQUARE, thickness=0.2)
+    box = [(0.25, 0.15), (1.25, 0.15), (1.25, 2), (0.25, 2)]
+    start = (0.75, 0.2)
+    assert snap_outline(plan, start, box, 0.2) == pytest.approx((-0.15, -0.05))
+    assert snap_outline(plan, start, box, 0.1) == pytest.approx((0, -0.05))
+    middle = [(x + 1, y + 0.5) for x, y in box]
+    assert snap_outline(plan, (1.75, 0.7), middle, 0.2) == (0, 0)
+    # What stands in the wall is pushed out, on the side of the mouse.
+    inside = [(x - 0.6, y) for x, y in box]
+    assert snap_outline(plan, (0.15, 0.2), inside, 0.2) == pytest.approx((0.45, -0.05))

@@ -32,6 +32,16 @@ CROWN_TRIMS = (
     ("COVE", "Cove", "A hollow curve from wall to ceiling"),
     ("CLASSIC", "Classic", "An S-shaped crown moulding"),
 )
+SUPPORTS = (
+    ("NONE", "Free Standing", "Nothing underneath. The floor carries itself"),
+    ("PILLARS", "Pillars", "Round pillars along the outer edges"),
+    ("POSTS", "Posts", "Square posts along the outer edges"),
+    ("ARCHES", "Arches", "Square pillars with round arches between them"),
+    ("BRACKETS", "Brackets Under", "Slanted braces on the wall below"),
+    ("CORBELS", "Corbels", "Curved blocks on the wall below"),
+    ("BEAMS", "Beams", "Beams that stick out of the wall below"),
+    ("SOLID", "Solid Base", "Closed walls down to the ground"),
+)
 
 
 @dataclass(frozen=True)
@@ -44,7 +54,10 @@ class WallSettings:
 
 @dataclass(frozen=True)
 class BuildingParams:
-    """Everything about a building except its walls. Lengths are metres."""
+    """Everything about a building except its walls. Lengths are metres.
+
+    Each room has its own values for the settings in ``ROOM_SETTINGS``.
+    """
 
     floor: bool = setting(True, "Floor", "Add a floor to every room", unit="NONE")
     floor_thickness: float = setting(
@@ -57,6 +70,9 @@ class BuildingParams:
         0.3, "Overhang", "How far the roof extends past the walls", 0.0, 1.5
     )
     roof_thickness: float = setting(0.2, "Edge", "Height of the roof's edge", 0.02, 1.0)
+    curve_steps: int = setting(
+        12, "Curve Steps", "Flat pieces in a quarter turn of a curved wall", 2, 48, "NONE"
+    )
     base_trim: str = setting(
         "QUARTER_ROUND", "Floor Trim", "Trim where wall meets floor", unit="NONE", items=BASE_TRIMS
     )
@@ -74,6 +90,21 @@ class BuildingParams:
         items=CROWN_TRIMS,
     )
     crown_size: float = setting(0.1, "Size", "Height of the crown", 0.02, 0.4)
+    support: str = setting(
+        "NONE", "Support", "What carries the parts of a room with no room below", unit="NONE",
+        items=SUPPORTS,
+    )
+    support_size: float = setting(0.3, "Size", "Width of the supports", 0.05, 1.5)
+    support_spacing: float = setting(
+        2.5, "Spacing", "The most that supports are apart from each other", 0.3, 10.0
+    )
     texture_size: float = setting(
         2.0, "Texture Size", "Metres covered by one repeat of a tiling texture", 0.25, 10.0
     )
+
+
+ROOM_SETTINGS = (
+    "floor", "ceiling", "roof", "roof_pitch", "roof_overhang", "roof_thickness", "base_trim",
+    "base_size", "middle_trim", "middle_size", "middle_height", "crown_trim", "crown_size",
+    "support", "support_size", "support_spacing",
+)

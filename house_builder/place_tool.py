@@ -14,10 +14,10 @@ from .drawn import (
 )
 from .opening_mesh import Region
 from .opening_params import DOOR, WINDOW
-from .openings import Opening, Placed, aim, free_length, pick, place, snap_centre
+from .openings import Opening, Placed, free_length, pick, place, snap_centre
 from .overlay import draw_lines, is_imperial, lift, screen_right
-from .plan import Layout, nearest_wall, segment_position
-from .viewport_tool import NAVIGATION, REACH_PIXELS, ViewportTool, is_tool_running
+from .plan import Layout
+from .viewport_tool import DRAG_PIXELS, NAVIGATION, ViewportTool, is_tool_running
 
 GOOD = (0.45, 0.8, 1.0, 1.0)
 PICKED = (1.0, 0.85, 0.3, 1.0)
@@ -40,7 +40,8 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
     kind: bpy.props.EnumProperty(items=KINDS, options={"SKIP_SAVE"})
     use: bpy.props.EnumProperty(
         items=(("NEW", "New", "Place new ones"),
-               ("MOVE", "Move", "Move the selected one"),
+               ("MOVE", "Move", "Move the ones that are clicked"),
+               ("REMOVE", "Remove", "Remove the ones that are clicked"),
                ("COPY", "Copy", "Place more like the selected one")),
         options={"SKIP_SAVE"},
     )
@@ -48,34 +49,26 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
     @classmethod
     def description(cls, _context, properties):
         if properties.use == "MOVE":
-            return "Move this one to another spot or wall"
+            return "Click or drag a door or window to move it to another spot or wall"
+        if properties.use == "REMOVE":
+            return "Click doors and windows to take them out. The walls close again"
         if properties.use == "COPY":
             return "Place more with the same settings"
         return cls.bl_description
 
     def invoke(self, context, event):
         selected = objects.find_opening(context.active_object)
-        if self.use != "NEW" and selected is None:
+        if self.use == "COPY" and selected is None:
             self.report({"ERROR"}, "Select a door or window first")
             return {"CANCELLED"}
         running = ViewportTool.active
-        if (self.use == "NEW" and is_tool_running(context)
+        if (self.use != "COPY" and is_tool_running(context)
                 and isinstance(running, HOUSE_OT_place_opening)):
-            running.switch(context, self.kind)  # Pressed again in the panel.
+            running.switch(context, self.kind, self.use)  # Pressed again in the panel.
             return {"CANCELLED"}
         self.make_way(context)
-        if context.mode != "OBJECT":
-            building = find_building(context.active_object)
-            bpy.ops.object.mode_set(mode="OBJECT")
-            if building:
-                try:
-                    rebuild(building)
-                except ValueError as error:
-                    self.report({"ERROR"}, str(error))
-                    return {"CANCELLED"}
-        plans = [o for o in all_plans() if o.visible_get() and o.data.edges]
+        plans = self.visible_plans(context)
         if not plans:
-            self.report({"ERROR"}, "Draw some walls first")
             return {"CANCELLED"}
 
         # Names, because undo can replace every Blender object behind our back.
@@ -85,6 +78,7 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
         self.moving = None  # The snapshot from before a move.
         self.hovered = None  # Building and name of the one under the mouse.
         self.flipped = False
+        self.pressed = None
         self.touched = set()  # Buildings that need a full rebuild in the end.
         self.history = []  # Building names with snapshots.
         self.message = ""
@@ -95,18 +89,16 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
             settings = objects.settings(selected)
             objects.write_settings(template(context, self.kind), settings.read(), settings.design)
         keep_open([find_building(o).name for o in plans])
-        if self.use == "MOVE":
-            self.pick_up(find_building(selected), selected)
         self.begin(context)
         if self.region_under(event):
             self.aim(context, event)
         return self.keep_going(context)
 
-    def switch(self, context, kind):
-        """Place the other kind from now on."""
-        if self.moving or kind != self.kind:
+    def switch(self, context, kind, use):
+        """Do something else from now on."""
+        if self.moving or (kind, use) != (self.kind, self.use):
             self.drop_preview()
-        self.kind = kind
+        self.kind, self.use = kind, use
         self.refresh(context)
 
     def refresh(self, context):
@@ -132,11 +124,18 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
         press = event.value == "PRESS"
         if event.type in {"MOUSEMOVE", "LEFT_CTRL", "RIGHT_CTRL", "LEFT_SHIFT", "RIGHT_SHIFT"}:
             self.aim(context, event)
+        elif event.type == "LEFTMOUSE" and event.value == "RELEASE":
+            pressed, self.pressed = self.pressed, None
+            if pressed and self.moving:  # Dragging works too.
+                if math.dist(pressed, (event.mouse_x, event.mouse_y)) > DRAG_PIXELS:
+                    self.aim(context, event)
+                    self.click(event)
         elif not press:
             pass
         elif event.type == "LEFTMOUSE":
             self.aim(context, event)
             self.click(event)
+            self.pressed = (event.mouse_x, event.mouse_y) if self.moving else None
         elif event.type in {"ESC", "RIGHTMOUSE"} and self.moving:
             self.put_back()
         elif event.type in {"ESC", "RIGHTMOUSE", "RET", "NUMPAD_ENTER"}:
@@ -168,7 +167,7 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
                 self.drop_preview()
                 self.hovered = (building.name, present[index].name)
                 return
-            if event.ctrl:
+            if event.ctrl or self.use in {"MOVE", "REMOVE"}:
                 self.drop_preview()
                 return
 
@@ -206,47 +205,12 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
         self.building, self.preview = building.name, obj.name
         self.show(building)
 
-    def find_wall(self, event):
-        """The nearest wall under the mouse, over all visible buildings."""
-        best = None
-        for source in all_plans():
-            if not source.visible_get():
-                continue
-            try:
-                layout = Layout(read_plan(source))
-            except ValueError:
-                continue
-            origin, ray = self.ray(event, source.matrix_world)
-            hit = aim(layout, origin, ray) or self.near_top(layout, event, source, origin, ray)
-            if hit and (best is None or hit[0] < best[0]):
-                best = (hit[0], find_building(source), layout, *hit[1:])
-        return best[1:] if best else None
-
-    def near_top(self, layout, event, source, origin, ray):
-        """Walls are thin from above, so the mouse may be a few pixels beside them."""
-        plan = layout.plan
-        if ray.z > -1e-3 * ray.length or not plan.walls:
-            return None
-        height = max(w.height for w in plan.walls)
-        origin2, ray2 = self.ray(event, source.matrix_world, REACH_PIXELS)
-        t, t2 = (height - origin.z) / ray.z, (height - origin2.z) / ray2.z
-        if t < 0 or t2 < 0:
-            return None
-        point, beside = (origin + ray * t).xy, (origin2 + ray2 * t2).xy
-        index = nearest_wall(plan, tuple(point), (point - beside).length)
-        if index is None:
-            return None
-        a, b = plan.ends(plan.walls[index])
-        d = layout.direction((index, 0))
-        left = (point.x - a[0]) * -d[1] + (point.y - a[1]) * d[0]
-        return t, index, segment_position(tuple(point), a, b)[0], None, 0 if left > 0 else 1
-
     def click(self, event):
         building, obj = self.current()
         if self.hovered:
             building = bpy.data.collections[self.hovered[0]]
             hovered = building.objects[self.hovered[1]]
-            if event.ctrl:
+            if event.ctrl or self.use == "REMOVE":
                 self.remember([building])
                 objects.delete(hovered)
                 rebuild(building)
@@ -369,11 +333,15 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
             ("EVENT_M", "Measurements"), ("EVENT_ESC", "Put back" if self.moving else "Finish"),
         ))
         noun = "Door" if self.kind == DOOR else "Window"
-        parts = [f"Move {noun}" if self.moving else f"Place {noun}"]
+        titles = {"MOVE": "Move Doors and Windows", "REMOVE": "Remove Doors and Windows"}
+        parts = [f"Move {noun}" if self.moving else titles.get(self.use, f"Place {noun}")]
         if self.message:
             parts.append(self.message)
         elif self.hovered:
-            parts.append("Click to move it, Ctrl-click to remove it")
+            parts.append("Click to remove it" if self.use == "REMOVE"
+                         else "Click to move it, Ctrl-click to remove it")
+        elif self.use in titles and not self.moving:
+            parts.append("Move the mouse over a door or window")
         elif self.current()[1] is None:
             parts.append("Move the mouse over a wall")
         self.area.header_text_set("   |   ".join(parts))
@@ -387,7 +355,7 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
         if self.hovered:
             building = bpy.data.collections.get(self.hovered[0])
             obj = building.objects.get(self.hovered[1]) if building else None
-            color = PICKED
+            color = BAD if self.use == "REMOVE" else PICKED
         if obj is None:
             return
         source = plan_object(building)

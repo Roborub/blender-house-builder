@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 
 from .plan import Point, area, crossing, segment_position
 
@@ -124,7 +125,7 @@ def convex_pieces(points: list[Point]) -> list[list[Point]]:
             blocked = any(
                 min(_cross(a, b, points[o]), _cross(b, c, points[o]), _cross(c, a, points[o]))
                 >= -1e-9
-                for o in left if o not in (i, j, m)
+                for o in left if points[o] not in (a, b, c)
             )
             if not blocked:
                 best = k
@@ -217,6 +218,7 @@ def roof_slopes(points: list[Point], gables: set[int] = frozenset()):
     swept: dict[int, list[list[int]]] = {}
     loops = [[(p, i) for i, p in enumerate(points)]]
     height = 0.0
+    stuck = 0
     for _ in range(20 * len(points) + 20):
         if not loops:
             break
@@ -226,6 +228,11 @@ def roof_slopes(points: list[Point], gables: set[int] = frozenset()):
         step = min(_next_event(l, m, directions, normals, speeds) for l, m in zip(loops, moves))
         if not math.isfinite(step):
             raise ValueError("This outline is too irregular for a pitched roof")
+        stuck = stuck + 1 if step < 1e-9 else 0
+        if stuck > 3:  # A corner rests on an edge without crossing it, so nudge it on.
+            step = TOLERANCE / 4
+            if stuck > 40:
+                raise ValueError("This outline is too irregular for a pitched roof")
         following = []
         for loop, move in zip(loops, moves):
             moved = [
@@ -305,18 +312,23 @@ def _untangle(loop):
         k += 1 + len(inner)
     for i in range(len(loop)):
         for j in range(i + 2, len(loop)):
-            if (i, j) != (0, len(loop) - 1) and math.dist(loop[i][0], loop[j][0]) < TOLERANCE:
+            if (i, j) != (0, len(loop) - 1) and math.dist(loop[i][0], loop[j][0]) < 2 * TOLERANCE:
                 return _untangle(loop[i:j]) + _untangle(loop[j:] + loop[:i])
     return [loop]
 
 
-def _with_corners_between(face, corners):
+def _with_corners_between(face, corners, by_height):
     """Add the corners that other faces have along this face's edges."""
+    heights = [corners[v][2] for v in face]
+    first = bisect_left(by_height, (min(heights) - TOLERANCE, -1))
+    last = bisect_left(by_height, (max(heights) + TOLERANCE, -1))
+    near = [i for _, i in by_height[first:last]]
     result = []
     for a, b in zip(face, face[1:] + face[:1]):
         length = math.dist(corners[a], corners[b])
         between = []
-        for i, c in enumerate(corners):
+        for i in near:
+            c = corners[i]
             along = math.dist(corners[a], c)
             if i not in (a, b) and along + math.dist(c, corners[b]) < length + 1e-7:
                 between.append((along, i))
@@ -327,8 +339,9 @@ def _with_corners_between(face, corners):
 def _join_faces(swept, corners):
     """Join the strips each edge swept into one face, without needless corners."""
     faces = []
+    by_height = sorted((c[2], i) for i, c in enumerate(corners))
     for edge, strips in swept.items():
-        strips = [_with_corners_between(strip, corners) for strip in strips]
+        strips = [_with_corners_between(strip, corners, by_height) for strip in strips]
         border = set()
         for strip in strips:
             for a, b in zip(strip, strip[1:] + strip[:1]):

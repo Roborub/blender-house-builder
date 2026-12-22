@@ -42,10 +42,10 @@ def swap_mesh(obj, mesh) -> None:
         mesh.name = name
 
 
-def smooth(mesh) -> None:
+def smooth(mesh, angle: float = SMOOTH_ANGLE) -> None:
     """Round off curves, but keep real corners sharp."""
     mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
-    mesh.set_sharp_from_angle(angle=SMOOTH_ANGLE)
+    mesh.set_sharp_from_angle(angle=angle)
 
 
 def add_surface(mesh, data: MeshData, texture_size: float, uvs: bool = True):

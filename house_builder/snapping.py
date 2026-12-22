@@ -13,7 +13,7 @@ ANGLE_STEP = math.radians(45)
 @dataclass(frozen=True)
 class Snap:
     point: Point
-    kind: str = ""  # POINT, WALL, or empty.
+    kind: str = ""  # POINT, WALL, BELOW, or empty.
     guide: Point | None = None  # A point this one lines up with.
 
 
@@ -22,11 +22,11 @@ def _round(value: float, step: float) -> float:
 
 
 def snap(plan: Plan, cursor: Point, start: Point | None, reach: float, grid: float,
-         angles: bool) -> Snap:
+         angles: bool, below: Plan = Plan()) -> Snap:
     """The best point near ``cursor``: a wall's end, a wall, or the grid.
 
     ``reach`` is how close to a wall counts as on it. With ``start`` and ``angles``,
-    the new wall keeps to steps of 45 degrees.
+    the new wall keeps to steps of 45 degrees. ``below`` has the walls of the storey below.
     """
     others = [p for p in plan.points if p != start]
     if others:
@@ -36,6 +36,11 @@ def snap(plan: Plan, cursor: Point, start: Point | None, reach: float, grid: flo
 
     if start is None or not angles or math.dist(start, cursor) < 1e-6:
         found = _on_wall(plan, cursor, reach, grid)
+        if found is None and below.points:
+            corner = min(below.points, key=lambda p: math.dist(p, cursor))
+            found = corner if math.dist(corner, cursor) < reach else None
+            found = found or getattr(_on_wall(below, cursor, reach, grid), "point", None)
+            found = found and Snap(found, "BELOW")
         return found or Snap((_round(cursor[0], grid), _round(cursor[1], grid)))
 
     angle = math.atan2(cursor[1] - start[1], cursor[0] - start[0])
@@ -57,7 +62,7 @@ def snap(plan: Plan, cursor: Point, start: Point | None, reach: float, grid: flo
         return Snap(at(min(hits)[1]), "WALL")
     # Line up with another point, so a room closes square whatever its lengths are.
     level = []
-    for p in others:
+    for p in [*others, *below.points]:
         t = (p[0] - start[0]) * d[0] + (p[1] - start[1]) * d[1]
         if t > 0.01 and abs(t - along) < reach:
             level.append((abs(t - along), t, p))
@@ -75,3 +80,45 @@ def _on_wall(plan: Plan, cursor: Point, reach: float, grid: float) -> Snap | Non
     length = math.dist(a, b)
     along = _round(segment_position(cursor, a, b)[0], grid)
     return Snap(lerp(a, b, min(max(along / length, 0.0), 1.0)), "WALL")
+
+
+def snap_outline(plan: Plan, anchor: Point, outline: list[Point], reach: float,
+                 push: float = 1.0) -> Point:
+    """How far to move something so that it stands against the walls close to it.
+
+    ``anchor`` is the point under the mouse. What reaches through a wall that the anchor is
+    in front of is pushed back, by at most ``push``.
+    """
+    faces = []
+    for w in plan.walls:
+        a, b = plan.ends(w)
+        length = math.dist(a, b)
+        d = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
+        side = math.copysign(1.0, (anchor[1] - a[1]) * d[0] - (anchor[0] - a[0]) * d[1])
+        faces.append((a, d, (-d[1] * side, d[0] * side), length, w.thickness / 2))
+    moved = (0.0, 0.0)
+    used = None
+    for _ in range(2):  # Once for each direction, so it also fits into corners.
+        best = None
+        for a, d, n, length, half in faces:
+            if used and abs(used[0] * n[1] - used[1] * n[0]) < 0.5:
+                continue
+            for p, q in zip(outline, outline[1:] + outline[:1]):
+                size = math.dist(p, q)
+                e = ((q[0] - p[0]) / size, (q[1] - p[1]) / size)
+                # Its edge has to face the wall: outlines run counter-clockwise.
+                if e[1] * n[0] - e[0] * n[1] > -0.999:
+                    continue
+                along = [((r[0] + moved[0] - a[0]) * d[0] + (r[1] + moved[1] - a[1]) * d[1])
+                         for r in (p, q)]
+                if max(along) < 0.05 or min(along) > length - 0.05:
+                    continue
+                away = (p[0] + moved[0] - a[0]) * n[0] + (p[1] + moved[1] - a[1]) * n[1]
+                gap = half - away
+                if -reach < gap < push and (best is None or abs(gap) < abs(best[0])):
+                    best = (gap, n)
+        if best is None:
+            break
+        gap, used = best
+        moved = (moved[0] + used[0] * gap, moved[1] + used[1] * gap)
+    return moved

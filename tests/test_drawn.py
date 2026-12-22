@@ -220,8 +220,8 @@ def test_a_window_sits_in_its_hole(building):
     assert not window[opening_objects.PROBLEM_KEY]
     for obj in building.objects:
         assert not obj.data.validate(verbose=True)
-    bpy.context.view_layer.objects.active = window
-    assert bpy.ops.house_builder.remove_opening() == {"FINISHED"}
+    opening_objects.delete(window)
+    rebuild(building)
     assert wall_faces(building) == before
     assert len(bpy.data.meshes) == len(building.objects)
 
@@ -347,3 +347,213 @@ def test_exported_doors_stay_in_place(building, window, door, tmp_path, engine):
 def test_design_pictures_differ(kind):
     pictures = [icons.picture(p, 48).tobytes() for _, _, _, p in DESIGNS[kind]]
     assert len(set(pictures)) == len(pictures)
+
+
+def test_curves_are_stored_with_the_plan(building, window):
+    from house_builder.plan import Layout
+
+    source = plan_object(building)
+    plan = read_plan(source)
+    corner = plan.points.index((4, 0))
+    plan.curves[corner] = 1.0
+    faces = wall_faces(building)
+    rebuild(building, plan)
+    again = read_plan(source)
+    assert [again.points[i] for i in again.curves] == [(4, 0)] and wall_faces(building) > faces + 20
+    assert window.location.x == pytest.approx(2)
+    assert not window[opening_objects.PROBLEM_KEY]
+    source.house_builder.curve_steps = 4
+    assert len(next(iter(Layout(read_plan(source)).curves.values()))) == 4
+
+    # The window keeps its place on a wall that starts at the curve.
+    position = window.house_builder_window.position
+    bpy.ops.house_builder.edit_plan()
+    bpy.ops.house_builder.edit_plan()
+    assert window.house_builder_window.position == pytest.approx(position)
+    window.house_builder_window.position = position + 0.2
+    assert window.location.x == pytest.approx(2.2) or window.location.x == pytest.approx(1.8)
+    plan = read_plan(source)
+    plan.curves = {i: 3.0 for i in plan.curves}
+    rebuild(building, plan)
+    assert "straight" in window[opening_objects.PROBLEM_KEY]
+
+
+def test_rooms_have_their_own_settings(building):
+    from house_builder import room_records
+
+    source = plan_object(building)
+    settings = source.house_builder
+    assert [r.name for r in settings.rooms] == ["Room 1"] and settings.room_scope == "ALL"
+    plan = read_plan(source)
+    plan.add_wall((0, 1.5), (4, 1.5), 2.7, 0.15)
+    settings.rooms[0].name = "Kitchen"
+    settings.base_trim = "BASEBOARD"
+    rebuild(building, plan)
+    assert [r.name for r in settings.rooms] == ["Kitchen", "Room 1"]
+    assert {r.base_trim for r in settings.rooms} == {"BASEBOARD"}
+
+    # Picking a room in the list turns to its settings. They change nothing else.
+    settings.active_room = 1
+    assert settings.room_scope == "ONE" and room_records.active(settings).name == "Room 1"
+    faces = len(parts(building)["Floor"].data.polygons)
+    settings.rooms[1].floor = False
+    assert len(parts(building)["Floor"].data.polygons) == faces - 1
+    settings.rooms[1].roof = "NONE"
+    small = world_size(parts(building)["Roof"])
+    assert settings.rooms[0].floor and settings.floor and settings.roof == "HIP"
+    settings.roof = "FLAT"
+    assert {r.roof for r in settings.rooms} == {"FLAT"}
+    assert max(world_size(parts(building)["Roof"])[:2]) > min(small[:2]) + 1
+
+    # They stay with their room when walls change, and also through Edit Points.
+    plan = read_plan(source)
+    plan.add_wall((10, 0), (12, 0), 2.7, 0.15)
+    rebuild(building, plan)
+    assert [(r.name, r.floor) for r in settings.rooms] == [("Kitchen", True), ("Room 1", False)]
+    middle = [sum(c) / 4 for c in zip(*room_records.outline(settings.rooms[1]))]
+    assert room_records.room_at(settings, middle) == 1
+    assert room_records.room_at(settings, (50, 50)) is None
+
+    # The room is gone when it opens up.
+    plan = draw(SQUARE)
+    plan.walls.pop()
+    rebuild(building, plan)
+    assert not settings.rooms and settings.room_scope == "ALL"
+
+
+def test_storeys(building, tmp_path):
+    from house_builder.storeys import storeys
+
+    add = bpy.ops.house_builder.add_storey
+    source = plan_object(building)
+    height = world_box(parts(building)["Roof"])[5]
+    assert add() == {"FINISHED"} and add() == {"FINISHED"}
+    first, second, third = storeys(building)
+    assert first == building and find_building(bpy.context.active_object) == third
+    assert [plan_object(s).location.z for s in (second, third)] == pytest.approx([3.0, 6.0])
+    # Only the top has a roof, and it moved up by two storeys.
+    assert ["Roof" in parts(s) for s in (first, second, third)] == [False, False, True]
+    bpy.context.view_layer.update()
+    assert world_box(parts(third)["Roof"])[5] == pytest.approx(height + 6)
+    # Outside walls meet the ones below.
+    assert world_box(parts(second)["Walls"])[2] == pytest.approx(2.7)
+
+    # Going down hides what is above and opens the ceiling.
+    bpy.ops.house_builder.go_to_storey(index=0)
+    assert second.hide_viewport and third.hide_viewport
+    assert parts(first)["Ceiling"].hide_viewport and not parts(first)["Walls"].hide_viewport
+    source.house_builder.show_above = True
+    assert not second.hide_viewport and not parts(first)["Ceiling"].hide_viewport
+    source.house_builder.show_above = False
+
+    # The export has every storey, also hidden ones, and leaves the scene as it was.
+    path = export_building(building, tmp_path, "UNITY")
+    assert second.hide_viewport
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.fbx(filepath=str(path))
+    new = [o for o in bpy.data.objects if o not in before]
+    assert max(world_box(o)[5] for o in new) == pytest.approx(height + 6, abs=1e-3)
+    for o in new:
+        bpy.data.objects.remove(o)
+    bpy.context.view_layer.objects.active = source
+
+    # A smaller storey leaves a roof beside it, and higher walls lift it.
+    rebuild(third, draw([(0, 0), (2, 0), (2, 3), (0, 3)]))
+    assert "Roof" in parts(second)
+    plan = read_plan(source)
+    for i in range(4):
+        plan = plan.resized(i, 3.5, 0.15)
+    rebuild(first, plan)
+    assert plan_object(third).location.z == pytest.approx(6.8)
+
+    # Rooms are kept by storey. Removing one lets the others down.
+    assert len(plan_object(second).house_builder.rooms) == 1
+    name = third.name
+    bpy.ops.house_builder.remove_storey(index=1)
+    assert [s.name for s in storeys(building)] == [building.name, name]
+    assert plan_object(third).location.z == pytest.approx(3.8)
+    assert "Roof" in parts(building)
+    remove_building(building)
+    assert not bpy.data.objects
+
+
+def test_a_storey_keeps_only_the_outside_walls(building):
+    from house_builder.storeys import storeys
+
+    plan = draw(SQUARE)
+    plan.add_wall((0, 1.5), (4, 1.5), 2.7, 0.15)
+    plan.add_wall((4, 2), (9, 2), 2.7, 0.15)
+    plan.add_wall((2, 0), (2, 1), 2.7, 0.15)
+    plan.curves[plan.points.index((4, 0))] = 1.0
+    rebuild(building, plan)
+    bpy.ops.house_builder.add_storey()
+    upper = read_plan(plan_object(storeys(building)[1]))
+    assert len(plan_object(storeys(building)[1]).house_builder.rooms) == 1
+    assert max(p[0] for p in upper.points) == 4 and len(upper.walls) == 4
+    assert list(upper.curves.values()) == [1.0]
+
+
+def test_stairs_open_the_floor_above(building, tmp_path):
+    from house_builder import stair_objects
+    from house_builder.stair_params import StairParams
+    from house_builder.storeys import storeys
+
+    source = plan_object(building)
+    rebuild(building, draw([(0, 0), (6, 0), (6, 6), (0, 6)]))
+    bpy.ops.house_builder.add_storey()
+    first, second = storeys(building)
+
+    def floor_faces():
+        return len(parts(second)["Floor"].data.polygons)
+
+    before = floor_faces()
+    stairs = stair_objects.create(first, source, StairParams(), (2, 0.5), 0.0)
+    rebuild(first)
+    assert floor_faces() > before + 4 and len(parts(first)["Ceiling"].data.polygons) > 1
+    assert world_size(stairs)[2] == pytest.approx(3 + 0.95)
+    assert len(with_role(first, "COLLISION_STAIRS")) == 1
+
+    # Higher walls make them longer.
+    plan = read_plan(source)
+    for i in range(4):
+        plan = plan.resized(i, 3.2, 0.15)
+    rebuild(first, plan)
+    assert world_size(stairs)[2] == pytest.approx(3.5 + 0.95)
+    stairs.house_builder_stairs.shape = "SPIRAL"
+    assert len(with_role(first, "COLLISION_STAIRS")) > 10
+
+    for engine in ("UNITY", "UNREAL", "GLTF"):
+        old = set(bpy.data.objects)
+        path = export_building(second, tmp_path / engine, engine)
+        if path.suffix == ".fbx":
+            bpy.ops.import_scene.fbx(filepath=str(path))
+        else:
+            bpy.ops.import_scene.gltf(filepath=str(path))
+        new = [o for o in bpy.data.objects if o not in old]
+        assert any("Stairs" in o.name and "Collision" not in o.name for o in new)
+        if engine == "UNREAL":
+            assert any(o.name.startswith("UCX_Building_Stairs") for o in new)
+        for o in new:
+            bpy.data.objects.remove(o)
+
+    # Deleting them by hand closes the floor again.
+    bpy.data.objects.remove(stairs)
+    opening_ui.close_holes()
+    assert floor_faces() == before and not with_role(first, "COLLISION_STAIRS")
+
+
+def test_supports_reach_the_ground(building):
+    from house_builder.storeys import storeys
+
+    bpy.ops.house_builder.add_storey()
+    bpy.ops.house_builder.add_storey()
+    first, second, third = storeys(building)
+    rebuild(third, draw([(0, -2), (4, -2), (4, 3), (0, 3)]))
+    plan_object(third).house_builder.support = "PILLARS"
+    bpy.context.view_layer.update()
+    box = world_box(parts(third)["Supports"])
+    assert box[2] == pytest.approx(-0.15) and box[5] == pytest.approx(5.7)
+    assert [o for o in with_role(third, "COLLISION") if o["house_builder_part"] == "Supports"]
+    # Now they stand on the storey in between.
+    rebuild(first, draw([(0, -3), (4, -3), (4, 3), (0, 3)]))
+    assert world_box(parts(third)["Supports"])[2] == pytest.approx(2.7)

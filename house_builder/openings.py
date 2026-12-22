@@ -87,6 +87,10 @@ def place(layout: Layout, openings: list[Opening]) -> list[Placed | None]:
     result: list[Placed | None] = []
     for opening in openings:
         index = nearest_wall(layout.plan, opening.point, ON_WALL)
+        curved = index is not None and index >= layout.straight
+        if index is None:  # Its part of the wall may be cut off by a curve.
+            index = nearest_wall(layout.source, opening.point, ON_WALL)
+            curved = True
         if index is None:
             result.append(None)
             continue
@@ -95,7 +99,8 @@ def place(layout: Layout, openings: list[Opening]) -> list[Placed | None]:
         left = opening.front[0] * -d[1] + opening.front[1] * d[0]
         placed = Placed(opening.params, index, segment_position(opening.point, a, b)[0],
                         0 if left >= 0 else 1)
-        problem = _problem(layout, placed, [p for p in result if p and not p.problem])
+        problem = "Doors and windows need a straight wall" if curved else _problem(
+            layout, placed, [p for p in result if p and not p.problem])
         result.append(Placed(placed.params, index, placed.centre, placed.front_side, problem))
     return result
 

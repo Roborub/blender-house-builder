@@ -6,7 +6,7 @@ import bpy
 from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, FloatProperty, PointerProperty
 
-from . import icons
+from . import icons, stair_objects
 from . import opening_objects as objects
 from .drawn import all_plans, find_building, plan_object, read_plan, rebuild
 from .opening_params import DESIGNS, DOOR, DOOR_SHAPES, WINDOW, OpeningParams, settings_of
@@ -15,14 +15,13 @@ from .place_tool import KINDS, HOUSE_OT_place_opening, template
 from .plan import lerp
 from .properties import blender_property
 from .state import is_paused
-from .viewport_tool import ViewportTool, is_tool_running
+from .viewport_tool import is_tool_running, running_tool
 
 
 def _placing(context):
     """The running door and window tool, if any."""
-    tool = ViewportTool.active
-    running = isinstance(tool, HOUSE_OT_place_opening) and is_tool_running(context)
-    return tool if running else None
+    tool = running_tool(context)
+    return tool if isinstance(tool, HOUSE_OT_place_opening) else None
 
 
 def _changed(self, context):
@@ -154,24 +153,12 @@ class HOUSE_OT_flip_opening(_OpeningOperator, bpy.types.Operator):
         objects.move(building, obj, Opening(old.params, old.point, front))
 
 
-class HOUSE_OT_remove_opening(_OpeningOperator, bpy.types.Operator):
-    bl_idname = "house_builder.remove_opening"
-    bl_label = "Remove"
-    bl_description = "Take it out and close the wall again"
-
-    def run(self, context, building, obj):
-        objects.delete(obj)
-        source = plan_object(building)
-        source.select_set(True)
-        context.view_layer.objects.active = source
-
-
 class HOUSE_PT_openings(bpy.types.Panel):
     bl_label = "Doors and Windows"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "House"
-    bl_order = 1
+    bl_order = 2
 
     def draw(self, context):
         layout = self.layout
@@ -182,13 +169,18 @@ class HOUSE_PT_openings(bpy.types.Panel):
         if tool and tool.moving:
             selected = tool.current()[1]
 
-        row = layout.row(align=True)
-        row.scale_y = 1.4
+        grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
+        grid.scale_y = 1.4
         for kind, label, _ in KINDS:
-            busy = tool is not None and not tool.moving and tool.kind == kind
-            button = row.operator(HOUSE_OT_place_opening.bl_idname, text=f"Place {label}s",
-                                  depress=busy)
+            busy = tool is not None and tool.use in {"NEW", "COPY"} and tool.kind == kind
+            button = grid.operator(HOUSE_OT_place_opening.bl_idname, text=f"Place {label}s",
+                                   icon="ADD", depress=busy)
             button.kind = kind
+        for use, text, icon in (("MOVE", "Move", "ARROW_LEFTRIGHT"), ("REMOVE", "Remove", "TRASH")):
+            grid.operator(HOUSE_OT_place_opening.bl_idname, text=text, icon=icon,
+                          depress=tool is not None and tool.use == use).use = use
+        if tool and tool.use in {"MOVE", "REMOVE"} and not tool.moving:
+            return  # There is nothing to set.
 
         if selected:
             settings = objects.settings(selected)
@@ -218,11 +210,8 @@ class HOUSE_PT_openings(bpy.types.Panel):
     @staticmethod
     def draw_actions(layout):
         row = layout.row(align=True)
-        row.operator(HOUSE_OT_place_opening.bl_idname, text="Move").use = "MOVE"
         row.operator(HOUSE_OT_flip_opening.bl_idname)
-        row.operator(HOUSE_OT_remove_opening.bl_idname)
-        layout.operator(HOUSE_OT_place_opening.bl_idname, text="Place More Like This"
-                        ).use = "COPY"
+        row.operator(HOUSE_OT_place_opening.bl_idname, text="Place More").use = "COPY"
 
 
 def draw_settings(layout, settings, placed: bool) -> None:
@@ -278,18 +267,24 @@ def draw_settings(layout, settings, placed: bool) -> None:
 # Doors and windows that are deleted with Blender's own Delete
 
 
+def _lost_some(building, source) -> bool:
+    return objects.lost_some(building, source) or stair_objects.lost_some(building, source)
+
+
 def close_holes():
-    """Close the walls where doors and windows were deleted by hand."""
+    """Close walls and floors where doors, windows or stairs were deleted by hand."""
     if is_tool_running(bpy.context):
         return
     for source in all_plans():
         building = find_building(source)
-        if building and objects.lost_some(building, source):
+        if building and _lost_some(building, source):
             objects.drop_broken(building)
+            stair_objects.drop_broken(building)
             try:
                 rebuild(building)
             except ValueError as error:
                 source[objects.COUNT_KEY] = len(objects.objects_of(building))
+                source[stair_objects.COUNT_KEY] = len(stair_objects.objects_of(building))
                 print(f"House Builder: {error}")
 
 
@@ -299,7 +294,7 @@ def _watch(scene, _depsgraph=None):
         return
     for source in all_plans():
         building = find_building(source)
-        if building and objects.lost_some(building, source):
+        if building and _lost_some(building, source):
             bpy.app.timers.register(close_holes, first_interval=0.0)
             return
 
@@ -309,7 +304,6 @@ CLASSES = (
     HouseWindowSettings,
     HOUSE_OT_place_opening,
     HOUSE_OT_flip_opening,
-    HOUSE_OT_remove_opening,
     HOUSE_PT_openings,
 )
 

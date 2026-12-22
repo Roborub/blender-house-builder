@@ -84,9 +84,14 @@ def create(collection, source, opening: Opening, name: str = "") -> bpy.types.Ob
 
 def move(collection, obj, opening: Opening) -> None:
     """Put a door or window elsewhere. The next rebuild moves its hole."""
+    relocate(obj, opening)
+    come_last(collection, obj)
+
+
+def relocate(obj, opening: Opening) -> None:
+    """Move a door or window along with its wall."""
     _put(obj, opening)
     obj[WALL_KEY] = 0  # It no longer follows its old wall.
-    come_last(collection, obj)
 
 
 def come_last(collection, obj) -> None:
@@ -157,15 +162,18 @@ def sync(collection, source, layout, objects, placed, texture_size, draft) -> No
             obj[PROBLEM_KEY] = "Its wall is gone"
             continue
         wall = layout.plan.walls[spot.wall]
+        straight = spot.wall < layout.straight
+        along = layout.along_source(spot.wall, spot.centre) if straight else 0.0
         _put(obj, Opening(spot.params, spot.point(layout.plan), spot.front(layout)))
         obj.location.z = spot.z0
         obj[PROBLEM_KEY] = spot.problem
         if source.mode != "EDIT":
-            obj[WALL_KEY] = spot.wall + 1
-            obj[SHARE_KEY] = spot.centre / layout.plan.length(wall)
+            obj[WALL_KEY] = spot.wall + 1 if straight else 0
+            if straight:
+                obj[SHARE_KEY] = along / layout.source.length(layout.source.walls[spot.wall])
             obj[FLIP_KEY] = spot.front_side
         with paused():
-            settings(obj).position = spot.centre
+            settings(obj).position = along
         look = repr((spot.params, wall.thickness, texture_size, draft))
         if obj.get(LOOK_KEY) != look:
             _dress(collection, obj, spot.params, wall.thickness, texture_size, not draft)

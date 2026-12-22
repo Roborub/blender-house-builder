@@ -29,6 +29,7 @@ GLYPHS = {
            (0, 2.2), (0, 1), (1, 0), (3, 0), (4, 1), (4, 2.2), (3, 3.2)]],
     "9": [[(0.4, 0.4), (1, 0), (3, 0), (4, 1), (4, 5), (3, 6), (1, 6), (0, 5), (0, 3.5),
            (1, 2.5), (3, 2.5), (4, 3.5)]],
+    "R": [[(0, 0), (0, 6), (3, 6), (4, 5), (4, 4), (3, 3), (0, 3)], [(2, 3), (4, 0)]],
     "m": [[(0, 0), (0, 4)], [(0, 3), (1, 4), (2, 3), (2, 0)], [(2, 3), (3, 4), (4, 3), (4, 0)]],
     ".": [[(0, 0), (0.5, 0), (0.5, 0.5), (0, 0.5), (0, 0)]],
     "'": [[(0, 6), (0, 4.4)]],
@@ -102,15 +103,29 @@ def measure_lines(a: Point, b: Point, text: str, offset: float, size: float, vie
 
 
 def plan_lines(layout: Layout, size: float, imperial: bool = False, view_right=(1, 0)):
-    """Measurements for every wall, outside the building where there is an outside."""
+    """Measurements for every wall, outside the building where there is an outside.
+
+    Walls next to a curve are measured up to the corner that was rounded.
+    """
     lines = []
-    for i, wall in enumerate(layout.plan.walls):
+    for i, wall in enumerate(layout.source.walls):
         side = (i, 0)
         if layout.is_inside((i, 0)) and not layout.is_inside((i, 1)):
             side = (i, 1)
-        a, b = layout.plan.ends(wall)
+        a, b = layout.source.ends(wall)
         if side[1]:
             a, b = b, a
         text = format_length(math.dist(a, b), imperial)
         lines += measure_lines(a, b, text, wall.thickness / 2 + GAP, size, view_right)
+    for point, radius in layout.source.fitting_curves().items():
+        text = "R" + format_length(radius, imperial)
+        pieces = [layout.plan.ends(layout.plan.walls[i]) for i in layout.curves[point]]
+        middle = pieces[len(pieces) // 2][0]
+        corner = layout.source.points[point]
+        away = math.dist(corner, middle)
+        # On the inside of the curve, clear of the wall.
+        d = ((middle[0] - corner[0]) / away, (middle[1] - corner[1]) / away)
+        reach = GAP + text_width(text, size) / 2
+        lines += text_lines(text, (middle[0] + d[0] * reach, middle[1] + d[1] * reach),
+                            view_right, size)
     return lines

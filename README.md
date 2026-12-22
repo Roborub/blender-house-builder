@@ -36,12 +36,48 @@ Walls snap to the grid, to 45 degree steps, and to other walls. Walls that touch
 are joined, so a wall across a room makes two rooms. The panel stays usable while you draw,
 so **Height** and **Width** can change from wall to wall.
 
+### Change walls
+
+These buttons work on every visible building. Move the mouse over a wall to see what a click
+will do.
+
+| Button | Does |
+| --- | --- |
+| Move Wall | Click or drag a wall to move it sideways. Everything connected to it stretches along, doors and windows included. Type a distance for an exact move, or hold Ctrl to move only the piece under the mouse |
+| Move Corner | Click or drag a corner or the end of a wall. Drop it on another one to join them |
+| Add Corner | Click a wall to split it, so that its parts can move on their own |
+| Round Corner | Drag a corner inwards to turn it into a curve, or type a radius. Drag it back to make it sharp again |
+| Remove Wall | Click walls to remove them, with their doors and windows |
+| Set Wall Size | Click walls to give them the panel's height and width |
+
+While moving, Esc puts everything back. Otherwise it finishes, and Ctrl + Z undoes the last
+change.
+
+Only corners where two walls meet can be round, and doors and windows need a straight wall.
+**Curve Steps** under **Rooms and Roof** sets how many pieces a curve has. Fewer is lighter for
+a game. Moving or removing walls keeps the curves.
+
+![Rounded corners, with the roof and without](docs/curves.png)
+
 **Measurements** go from the middle of one wall to the middle of the next. They follow the
 scene's units, metric or imperial, and are never exported.
 
-**Rooms and Roof** sets the floor, ceiling, roof (flat, hip or gable) and the trim at the
-floor, the middle of the wall and the ceiling. Changes show at once on the selected
-building. With nothing selected, they apply to new buildings.
+### Rooms
+
+![The rooms list with one room highlighted, and a building with a different roof on every room](docs/rooms.png)
+
+Every closed loop of walls becomes a room in the list under **Rooms and Roof**. Click a room
+there, or use **Pick Room** and click it in the viewport, to highlight it. Double-click its
+name to rename it.
+
+The settings below the list are the floor, ceiling, roof (flat, hip or gable) and the trim at
+the floor, the middle of the wall and the ceiling. They change only the highlighted room, or
+every room with **All Rooms**. Neighbouring rooms with the same roof settings share one roof.
+Set the roof to None for a terrace or a courtyard.
+
+Rooms keep their name and settings when walls move. A wall across a room cuts it in two, and
+the new room starts with the same settings. With no building selected, the settings are those
+of new buildings.
 
 **Edit Points** opens the plan in Edit Mode, where walls are plain edges you can move,
 extrude or delete. Press **Finish Editing** to rebuild. **Apply to Walls** gives the panel's
@@ -51,7 +87,50 @@ A building is one plan object with its walls, floor, ceiling, roof and trim as s
 meshes, so a game can hide the roof. Rebuilding replaces those meshes. Restyle the shared
 `M_House_` materials instead of the meshes.
 
-There are no curved walls, upper storeys or LODs yet.
+There are no LODs yet.
+
+## Add floors
+
+![A two-storey house whose upper floor stands on pillars, and a look into it with the stairs](docs/floors.png)
+
+**Add Floor** at the top of the **House** tab puts another floor on the building. It starts
+with the outside walls of the floor below, and the roof moves up. Click a floor in the list to
+work on it. The floors above are hidden then, unless **Show Floors Above** is on.
+
+Every tool works on every floor. The wall tool shows the walls below as grey lines and snaps to
+them. Where a floor is smaller than the one below, the lower roof leans against it. Higher
+walls lift everything above. Each floor has its own rooms list.
+
+### Overhangs
+
+A room can reach out past the floor below. Draw it there, or use **Move Wall**. **Support**
+in its room settings is what carries it:
+
+![Pillars, posts, arches, a solid base, brackets, corbels, beams and free standing](docs/supports.png)
+
+- **Free Standing**: nothing underneath.
+- **Pillars**, **Posts** and **Arches** stand along the outer edges, on the ground or on a
+  lower roof.
+- **Brackets Under**, **Corbels** and **Beams** stick out of the wall below.
+- **Solid Base** closes it down to the ground.
+
+## Add stairs
+
+Press **Place Stairs** in the **Stairs** panel, click where they should start and drag to where
+they should go. They reach the next floor on their own and cut an opening in it.
+
+| Input | Does |
+| --- | --- |
+| Click, or drag | Place stairs, or turn them while placing |
+| R / F | Quarter turn / turn left or right |
+| Hold Shift | Turn off snapping to walls and the grid |
+| Ctrl + Z or Backspace | Undo |
+| Esc or right-click | Finish |
+
+Stairs can be straight, L-shaped, U-shaped or spiral, and closed, open or floating. Railings
+have balusters, glass or a solid wall, and leave out sides that stand against a wall. **Step
+Height** is the highest a step may be, and the number of steps follows from it. The preview is
+red when the stairs run into a wall. Select stairs to change them later.
 
 ## Add doors and windows
 
@@ -72,6 +151,8 @@ keeps it.
 The panel stays usable while you place, and the preview follows every change. A red
 outline means there is no room for a hole, and the header says why.
 
+**Move** and **Remove** do the same with a plain click, on doors and windows only.
+
 Select a door or window to change it later. A design only sets starting values:
 
 - **Size**: width, height, height above the floor and position along the wall, with a
@@ -88,7 +169,7 @@ windows also follow walls that you move with **Edit Points**. Trim stops at each
 
 ## Export
 
-**Export Building** writes one file, centred on the plan's first point:
+**Export Building** writes one file with all floors, centred on the plan's first point:
 
 | Engine | File | Collision |
 | --- | --- | --- |
@@ -96,8 +177,9 @@ windows also follow walls that you move with **Edit Points**. Trim stops at each
 | Unreal | FBX | `UCX_` meshes, picked up on import |
 | glTF | GLB, for Godot and others | `_Collision_` meshes |
 
-Walls and floors have convex collision with gaps for the doors. Windows stay solid. The
-doors, roof and ceiling have no collision. Each door is its own mesh with its origin on the
+Walls and floors have convex collision with gaps for the doors and stairs. Windows stay solid.
+Stairs have a ramp for each flight, and pillars are blocks. The doors, railings, roof and
+ceiling have no collision. Each door is its own mesh with its origin on the
 hinge, so a game can swing it open.
 
 Meshes have two UV maps: `UVMap` for tiling textures, with the same scale everywhere, and
@@ -113,15 +195,22 @@ Meshes have two UV maps: `UVMap` for tiling textures, with the same scale everyw
 | `house_builder/opening_params.py` | Every door and window setting, and the designs |
 | `house_builder/opening_mesh.py` | Door and window geometry |
 | `house_builder/building_params.py`, `params.py` | Every setting of a building, and its limits |
+| `house_builder/regions.py`, `rooms.py` | What covers what, and which room is which after a change |
+| `house_builder/stairs.py`, `stair_params.py` | Stairs with their railings and openings |
+| `house_builder/supports.py` | What carries overhangs |
 | `house_builder/polygons.py`, `meshdata.py` | Outlines and roof slopes, mesh container and UVs |
 | `house_builder/materials.py` | Names and colours of the materials |
+| `house_builder/wall_edit.py` | Moves walls and corners, with the doors and windows on them |
 | `house_builder/dimensions.py`, `snapping.py` | Measurement lines, and where the wall tool snaps |
 | `house_builder/drawn.py`, `opening_objects.py` | Keep the Blender objects in step with the plan |
+| `house_builder/storeys.py`, `stair_objects.py` | The floors of a building, and the stairs between them |
+| `house_builder/room_records.py` | The list of rooms with their settings |
 | `house_builder/meshes.py` | Creates Blender meshes and materials |
-| `house_builder/viewport_tool.py` | What both interactive tools share |
-| `house_builder/draw_tool.py`, `place_tool.py` | The wall tool, and the door and window tool |
+| `house_builder/viewport_tool.py` | What the interactive tools share |
+| `house_builder/draw_tool.py`, `edit_tool.py` | The tools that draw and change walls |
+| `house_builder/place_tool.py`, `room_tool.py`, `stair_tool.py` | The door and window tool, picking a room, and placing stairs |
 | `house_builder/icons.py` | Draws the pictures in the design menu |
-| `house_builder/building_ui.py`, `opening_ui.py` | Panels and buttons |
+| `house_builder/building_ui.py`, `opening_ui.py`, `storey_ui.py`, `stair_ui.py` | Panels and buttons |
 | `house_builder/overlay.py` | Draws the measurements in the viewport |
 | `house_builder/export.py` | Engine export presets |
 

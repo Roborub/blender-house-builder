@@ -9,30 +9,27 @@ from mathutils import Matrix, Vector
 
 from .dimensions import GAP, format_length, measure_lines
 from .drawn import (
+    clear_away,
     find_building,
     keep_open,
     new_building,
     plan_object,
     read_plan,
     rebuild,
-    remove_building,
 )
 from .overlay import draw_lines, is_imperial, lift, screen_right
 from .opening_objects import restore, snapshot
 from .plan import Plan, nearest_wall
 from .snapping import snap
-from .viewport_tool import NAVIGATION, REACH_PIXELS, ViewportTool, is_tool_running
+from .storeys import neighbours
+from .viewport_tool import (
+    DIGITS, DRAG_PIXELS, NAVIGATION, REACH_PIXELS, ViewportTool, box_lines, is_tool_running,
+)
 
 GHOST = (0.45, 0.8, 1.0, 1.0)
 CLOSE = (0.4, 1.0, 0.45, 1.0)
+GUIDE = (0.8, 0.8, 0.8, 0.5)
 ERASE = (1.0, 0.3, 0.25, 1.0)
-DRAG_PIXELS = 12
-DIGITS = {
-    **{name: str(i) for i, name in enumerate(
-        ("ZERO", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE"))},
-    **{f"NUMPAD_{i}": str(i) for i in range(10)},
-    "PERIOD": ".", "NUMPAD_PERIOD": ".", "COMMA": ".",
-}
 
 
 class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
@@ -63,8 +60,12 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
         self.building = building.name if building else None
         self.plan = Plan()
         self.frame = Matrix.Identity(4)
+        self.below = Plan()  # The walls of the storey below, to line up with.
         if building:
             source = plan_object(building)
+            lower = neighbours(building)[0]
+            if lower:
+                self.below = read_plan(plan_object(lower))
             self.frame = source.matrix_world.copy()
             self.plan = read_plan(source, self.settings(context).read())
             keep_open([building.name])
@@ -98,6 +99,7 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
         if new:
             self.close_building()
             self.building, self.plan, self.history = None, Plan(), []
+            self.below = Plan()
             self.frame = Matrix.Identity(4)
         self.keep_going(context)
 
@@ -172,6 +174,7 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
             self.plan if not event.shift else Plan(), self.cursor, self.start, reach,
             0.0 if event.shift else settings.grid,
             settings.snap_angles and not event.shift and self.mode == "WALL",
+            self.below if not event.shift else Plan(),
         )
 
     def click(self, context, event):
@@ -322,8 +325,7 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
         keep_open([])
         building = bpy.data.collections.get(self.building) if self.building else None
         if building and not self.plan.walls:
-            remove_building(building)
-            return None
+            return None if clear_away(building) else building
         if building:
             rebuild(building, self.plan)
         return building
@@ -370,13 +372,15 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
 
         if self.erasing is not None and self.erasing < len(self.plan.walls):
             wall = self.plan.walls[self.erasing]
-            box = self.box(*self.plan.ends(wall), wall.thickness, wall.height)
+            box = box_lines(*self.plan.ends(wall), wall.thickness, wall.height)
             draw_lines([at(p, z) for p, z in box], ERASE, 3, through=1)
+        guides = [p for w in self.below.walls for p in self.below.ends(w)]
+        draw_lines([at(p) for p in guides], GUIDE, 1.5, through=1)
         segments = self.segments()
         closes = self.target is not None and self.target.kind and not self.typed
         color = CLOSE if closes else GHOST
         for p, q in segments:
-            box = self.box(p, q, settings.wall_thickness, height)
+            box = box_lines(p, q, settings.wall_thickness, height)
             draw_lines([at(p, z) for p, z in box], color, 2, through=0.6)
             text = format_length(math.dist(p, q), is_imperial(context))
             # Rooms run counter-clockwise, so their right side is the outside.
@@ -390,15 +394,3 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
             draw_lines([at(p) for p in cross], color, 2.5, through=1)
             if self.target.guide and segments and not self.typed:
                 draw_lines([at((x, y)), at(self.target.guide)], CLOSE, 1, through=1)
-
-    @staticmethod
-    def box(p, q, thickness, height):
-        """The edges of a straight wall, as pairs of points."""
-        length = math.dist(p, q)
-        n = (-(q[1] - p[1]) / length * thickness / 2, (q[0] - p[0]) / length * thickness / 2)
-        ring = [(p[0] + n[0], p[1] + n[1]), (q[0] + n[0], q[1] + n[1]),
-                (q[0] - n[0], q[1] - n[1]), (p[0] - n[0], p[1] - n[1])]
-        points = []
-        for a, b in zip(ring, ring[1:] + ring[:1]):
-            points += [(a, 0.01), (b, 0.01), (a, height), (b, height), (a, 0.01), (a, height)]
-        return points

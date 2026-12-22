@@ -6,12 +6,16 @@ import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
+from mathutils.geometry import tessellate_polygon
 
 from .dimensions import plan_lines
-from .drawn import all_plans, read_plan
+from . import room_records
+from .drawn import all_plans, find_building, plan_object, read_plan
 from .plan import Layout
+from .storeys import storeys
 
 COLOR = (1.0, 0.72, 0.2, 1.0)
+ROOM_COLOR = (0.25, 0.65, 1.0)
 LIFT = 0.01  # Above the floor, so the lines don't flicker.
 
 _handle = None
@@ -39,6 +43,33 @@ def draw_lines(points, color, width=1.5, through=0.25):
     gpu.state.blend_set("NONE")
 
 
+def draw_room(source, room, strength=0.3):
+    """Tint a room's floor, and outline it, in front of everything."""
+    outline = [Vector((*p, LIFT)) for p in room_records.outline(room)]
+    if len(outline) < 3:
+        return
+    points = [source.matrix_world @ p for p in outline]
+    shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+    batch = batch_for_shader(shader, "TRIS", {"pos": points},
+                             indices=tessellate_polygon([outline]))
+    gpu.state.blend_set("ALPHA")
+    shader.bind()
+    shader.uniform_float("color", (*ROOM_COLOR, strength))
+    batch.draw(shader)
+    gpu.state.blend_set("NONE")
+    lines = [q for pair in zip(points, points[1:] + points[:1]) for q in pair]
+    draw_lines(lines, (*ROOM_COLOR, 1.0), 3, 1.0)
+
+
+def _draw_active_room(context):
+    building = find_building(context.active_object)
+    source = building and plan_object(building)
+    if source and source.mode == "OBJECT" and source.visible_get():
+        room = room_records.active(source.house_builder)
+        if room:
+            draw_room(source, room)
+
+
 def screen_right(matrix) -> tuple[float, float]:
     """The direction on a plan that points right on screen, rounded to a quarter turn."""
     view = bpy.context.region_data.view_matrix.inverted().to_3x3()
@@ -59,11 +90,16 @@ def lift(matrix, lines):
 def _draw():
     context = bpy.context
     settings = context.scene.house_builder_wall
-    if not settings.show_measurements or not context.space_data.overlay.show_overlays:
+    if not context.space_data.overlay.show_overlays:
+        return
+    _draw_active_room(context)
+    if not settings.show_measurements:
         return
     names = set()
+    here = find_building(context.active_object)
+    others = {plan_object(s) for s in storeys(here) if s != here} if here else ()
     for obj in all_plans():
-        if not obj.visible_get():
+        if not obj.visible_get() or obj in others:  # Only the storey that is worked on.
             continue
         names.add(obj.name)
         plan = read_plan(obj, settings.read())

@@ -1,7 +1,13 @@
-"""What the wall tool and the door and window tool have in common."""
+"""What the interactive tools have in common."""
+
+import math
 
 import bpy
 from bpy_extras import view3d_utils
+
+from .drawn import all_plans, find_building, read_plan, rebuild
+from .openings import aim
+from .plan import Layout, nearest_wall, segment_position
 
 NAVIGATION = {
     "MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "WHEELINMOUSE", "WHEELOUTMOUSE",
@@ -10,6 +16,13 @@ NAVIGATION = {
     *(f"NUMPAD_{i}" for i in range(10)), "NUMPAD_PERIOD",
 }
 REACH_PIXELS = 14
+DRAG_PIXELS = 12  # Moving further than this with the button held is a drag.
+DIGITS = {
+    **{name: str(i) for i, name in enumerate(
+        ("ZERO", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE"))},
+    **{f"NUMPAD_{i}": str(i) for i in range(10)},
+    "PERIOD": ".", "NUMPAD_PERIOD": ".", "COMMA": ".",
+}
 
 
 class ViewportTool:
@@ -28,6 +41,22 @@ class ViewportTool:
             tool = ViewportTool.active
             tool.finish(context)
             tool.stopped = True
+
+    def visible_plans(self, context):
+        """Leave Edit Mode and list the plans to work on. Reports why if there are none."""
+        if context.mode != "OBJECT":
+            building = find_building(context.active_object)
+            bpy.ops.object.mode_set(mode="OBJECT")
+            if building:
+                try:
+                    rebuild(building)
+                except ValueError as error:
+                    self.report({"ERROR"}, str(error))
+                    return []
+        plans = [o for o in all_plans() if o.visible_get() and o.data.edges]
+        if not plans:
+            self.report({"ERROR"}, "Draw some walls first")
+        return plans
 
     def begin(self, context):
         self.stopped = False
@@ -81,16 +110,51 @@ class ViewportTool:
         inverse = frame.inverted()
         return inverse @ origin, inverse.to_3x3() @ ray
 
-    def on_floor(self, event, frame, shift=0):
-        """The point on the floor plane under the mouse, or None above the horizon."""
+    def on_floor(self, event, frame, shift=0, z=0.0):
+        """The point under the mouse at height ``z``, or None above the horizon."""
         origin, ray = self.ray(event, frame, shift)
         if abs(ray.z) < 1e-4:
             return None
-        distance = -origin.z / ray.z
+        distance = (z - origin.z) / ray.z
         if distance < 0 and self.area.spaces.active.region_3d.is_perspective:
             return None
         p = origin + ray * distance
         return (p.x, p.y)
+
+    def find_wall(self, event):
+        """The nearest wall under the mouse, over all visible buildings."""
+        best = None
+        for source in all_plans():
+            if not source.visible_get():
+                continue
+            try:
+                layout = Layout(read_plan(source))
+            except ValueError:
+                continue
+            origin, ray = self.ray(event, source.matrix_world)
+            hit = aim(layout, origin, ray) or self.near_top(layout, event, source, origin, ray)
+            if hit and (best is None or hit[0] < best[0]):
+                best = (hit[0], find_building(source), layout, *hit[1:])
+        return best[1:] if best else None
+
+    def near_top(self, layout, event, source, origin, ray):
+        """Walls are thin from above, so the mouse may be a few pixels beside them."""
+        plan = layout.plan
+        if ray.z > -1e-3 * ray.length or not plan.walls:
+            return None
+        height = max(w.height for w in plan.walls)
+        origin2, ray2 = self.ray(event, source.matrix_world, REACH_PIXELS)
+        t, t2 = (height - origin.z) / ray.z, (height - origin2.z) / ray2.z
+        if t < 0 or t2 < 0:
+            return None
+        point, beside = (origin + ray * t).xy, (origin2 + ray2 * t2).xy
+        index = nearest_wall(plan, tuple(point), (point - beside).length)
+        if index is None:
+            return None
+        a, b = plan.ends(plan.walls[index])
+        d = layout.direction((index, 0))
+        left = (point.x - a[0]) * -d[1] + (point.y - a[1]) * d[0]
+        return t, index, segment_position(tuple(point), a, b)[0], None, 0 if left > 0 else 1
 
     def set_keys(self, context, keys):
         """Explain the keys in the status bar."""
@@ -101,10 +165,29 @@ class ViewportTool:
         context.workspace.status_text_set(draw)
 
 
+def running_tool(context):
+    """The tool at work, if any."""
+    return ViewportTool.active if is_tool_running(context) else None
+
+
 def is_tool_running(context) -> bool:
     """Whether a tool is running. Asks Blender, in case it ended with an error."""
-    names = {"HOUSE_BUILDER_OT_draw_walls", "HOUSE_BUILDER_OT_place_opening"}
+    names = {"HOUSE_BUILDER_OT_draw_walls", "HOUSE_BUILDER_OT_edit_walls",
+             "HOUSE_BUILDER_OT_place_opening", "HOUSE_BUILDER_OT_pick_room",
+             "HOUSE_BUILDER_OT_place_stairs"}
     return ViewportTool.active is not None and any(
         operator.bl_idname in names
         for window in context.window_manager.windows for operator in window.modal_operators
     )
+
+
+def box_lines(p, q, thickness, height):
+    """The edges of a straight wall, as pairs of points."""
+    length = math.dist(p, q)
+    n = (-(q[1] - p[1]) / length * thickness / 2, (q[0] - p[0]) / length * thickness / 2)
+    ring = [(p[0] + n[0], p[1] + n[1]), (q[0] + n[0], q[1] + n[1]),
+            (q[0] - n[0], q[1] - n[1]), (p[0] - n[0], p[1] - n[1])]
+    points = []
+    for a, b in zip(ring, ring[1:] + ring[:1]):
+        points += [(a, 0.01), (b, 0.01), (a, height), (b, height), (a, 0.01), (a, height)]
+    return points
