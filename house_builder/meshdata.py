@@ -39,7 +39,11 @@ def normalize(a: Vec) -> Vec:
 
 
 def face_normal(points: list[Vec]) -> Vec:
-    return normalize(cross(sub(points[1], points[0]), sub(points[-1], points[0])))
+    """Normal of a flat face with any number of corners, inward ones included."""
+    total = (0.0, 0.0, 0.0)
+    for a, b in zip(points[1:], points[2:]):
+        total = add(total, cross(sub(a, points[0]), sub(b, points[0])))
+    return normalize(total)
 
 
 class MeshData:

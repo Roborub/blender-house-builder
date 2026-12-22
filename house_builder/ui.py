@@ -5,34 +5,18 @@ from __future__ import annotations
 from dataclasses import fields
 
 import bpy
-from bpy.props import (
-    BoolProperty,
-    EnumProperty,
-    FloatProperty,
-    IntProperty,
-    PointerProperty,
-    StringProperty,
-)
+from bpy.props import EnumProperty, IntProperty, PointerProperty, StringProperty
 
+from . import building_ui
 from .builder import build_house, find_house, house_objects, house_params, rebuild_house
 from .export import ENGINES, export_house
 from .params import HouseParams
-
-
-def _property(f):
-    meta = f.metadata
-    options = {"name": meta["label"], "description": meta["description"], "default": f.default}
-    if isinstance(f.default, bool):
-        return BoolProperty(**options)
-    options.update(min=meta["min"], max=meta["max"])
-    if isinstance(f.default, int):
-        return IntProperty(**options)
-    return FloatProperty(unit=meta["unit"], **options)
+from .properties import blender_property
 
 
 class HouseSettings(bpy.types.PropertyGroup):
     __annotations__ = {
-        **{f.name: _property(f) for f in fields(HouseParams)},
+        **{f.name: blender_property(f) for f in fields(HouseParams)},
         "seed": IntProperty(name="Seed", description="Seed for Randomize", default=1, min=0),
         "engine": EnumProperty(name="Engine", items=ENGINES),
         "directory": StringProperty(
@@ -126,10 +110,12 @@ class HOUSE_OT_export(_NeedsHouse, bpy.types.Operator):
 
 
 class HOUSE_PT_panel(bpy.types.Panel):
-    bl_label = "House Builder"
+    bl_label = "House Generator"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "House"
+    bl_order = 2
+    bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
         layout = self.layout
@@ -184,9 +170,11 @@ def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.house_builder = PointerProperty(type=HouseSettings)
+    building_ui.register()
 
 
 def unregister():
+    building_ui.unregister()
     del bpy.types.Scene.house_builder
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
