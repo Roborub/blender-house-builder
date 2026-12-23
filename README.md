@@ -80,8 +80,9 @@ every room with **All Rooms**. Neighbouring rooms with the same roof settings sh
 Set the roof to None for a terrace or a courtyard.
 
 Rooms keep their name and settings when walls move. A wall across a room cuts it in two, and
-the new room starts with the same settings. With no building selected, the settings are those
-of new buildings.
+the new room starts with the same settings. The list is that of the
+selected building, or of the one you are drawing. With none selected, the settings are those of
+new buildings.
 
 **Edit Points** opens the plan in Edit Mode, where walls are plain edges you can move,
 extrude or delete. Press **Finish Editing** to rebuild. **Apply to Walls** gives the panel's

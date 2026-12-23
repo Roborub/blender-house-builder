@@ -12,7 +12,7 @@ from .exterior_tool import HOUSE_OT_exterior
 from .materials import LOOKS
 from .opening_params import DOOR, WINDOW
 from .place_tool import HOUSE_OT_place_opening
-from .room_tool import draw_rooms
+from .room_tool import draw_hint, draw_rooms
 from .stair_tool import HOUSE_OT_place_stairs
 from .storeys import ground, number
 from .viewport_tool import running_tool
@@ -157,6 +157,7 @@ class HOUSE_PT_room_materials(MaterialPanel, bpy.types.Panel):
         else:
             whole = settings = context.scene.house_builder_new
             layout.label(text="For new buildings", icon="ADD")
+            draw_hint(layout)
         names = ["wall_material", "floor_material", "ceiling_material", "trim_material",
                  "roof_material"]
         if building and building != ground(building) and settings.support != "NONE":

@@ -27,7 +27,7 @@ from .meshes import with_role
 from .overlay import is_imperial
 from .plan import area
 from .properties import blender_property, read_params
-from .room_tool import HOUSE_OT_pick_room, HOUSE_OT_remove_room, draw_rooms
+from .room_tool import HOUSE_OT_pick_room, HOUSE_OT_remove_room, draw_hint, draw_rooms
 from .state import is_paused, paused
 from .storey_ui import CLASSES as STOREY_CLASSES
 from .storey_ui import draw_storeys
@@ -343,6 +343,7 @@ class HOUSE_PT_building(bpy.types.Panel):
         else:
             whole = settings = context.scene.house_builder_new
             layout.label(text="For new buildings", icon="ADD")
+            draw_hint(layout)
 
         def group(switch, *names):
             column = layout.column(align=True)

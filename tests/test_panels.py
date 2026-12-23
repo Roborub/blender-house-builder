@@ -6,7 +6,10 @@ import pytest
 
 bpy = pytest.importorskip("bpy")
 
+from mathutils import Matrix  # noqa: E402
+
 from test_drawn import addon  # noqa: E402, F401
+from test_plan import SQUARE, draw  # noqa: E402
 
 
 class Layout:
@@ -50,6 +53,32 @@ def test_every_material_can_be_chosen(addon):  # noqa: F811
         bpy.context.window_manager.house_builder_part = kind
         found = {n for s, n in drawn(ui.HOUSE_PT_part_materials) if s == settings}
         assert found and found == materials_of(settings)
+
+
+def test_a_building_that_is_not_selected(addon):  # noqa: F811
+    """The panel says how to get to its rooms."""
+    from house_builder import building_ui
+    from house_builder.drawn import new_building, plan_object, rebuild
+
+    texts = []
+
+    class Labels(Layout):
+        def label(self, text="", **_):
+            texts.append(text)
+
+    def show():
+        texts.clear()
+        building_ui.HOUSE_PT_building.draw(
+            type("Panel", (), {"layout": Labels([])})(), bpy.context)
+        return "Click a building to see its rooms" in texts
+
+    assert not show()
+    building = new_building(Matrix())
+    rebuild(building, draw(SQUARE))
+    bpy.context.view_layer.objects.active = None
+    assert show()
+    bpy.context.view_layer.objects.active = plan_object(building)
+    assert not show()
 
 
 def test_other_panels_have_no_materials(addon):  # noqa: F811
