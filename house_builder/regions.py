@@ -33,11 +33,20 @@ def combine(layers, choose) -> dict:
     """
     nodes, edges = _arrange([polygon for layer in layers for polygon in layer])
 
+    boxes = [[(*map(min, zip(*polygon)), *map(max, zip(*polygon))) for polygon in layer]
+             for layer in layers]
+
     def under(p):
-        return tuple(
-            next((i for i, polygon in enumerate(layer) if contains(polygon, p)), None)
-            for layer in layers
-        )
+        x, y = p
+        found = []
+        for layer, sizes in zip(layers, boxes):
+            for i, (x0, y0, x1, y1) in enumerate(sizes):
+                if x0 <= x <= x1 and y0 <= y <= y1 and contains(layer[i], p):
+                    found.append(i)
+                    break
+            else:
+                found.append(None)
+        return tuple(found)
 
     borders: dict = {}
     for a, b in edges:
@@ -75,8 +84,13 @@ def _arrange(polygons):
             if a != b:
                 lines.add((min(a, b), max(a, b)))
     ordered = sorted(lines)
+    boxes = [(min(p[0], q[0]), min(p[1], q[1]), max(p[0], q[0]), max(p[1], q[1]))
+             for p, q in ((nodes[a], nodes[b]) for a, b in ordered)]
     for i, (a, b) in enumerate(ordered):
-        for c, d in ordered[i + 1:]:
+        x0, y0, x1, y1 = boxes[i]
+        for (c, d), box in zip(ordered[i + 1:], boxes[i + 1:]):
+            if box[0] > x1 or box[2] < x0 or box[1] > y1 or box[3] < y0:
+                continue
             if len({a, b, c, d}) == 4:
                 hit = crossing(nodes[a], nodes[b], nodes[c], nodes[d])
                 if hit and 0 < hit[0] < 1 and 0 < hit[1] < 1:
@@ -85,7 +99,11 @@ def _arrange(polygons):
     edges = set()
     for a, b in ordered:
         on = []
+        x0, x1 = sorted((nodes[a][0], nodes[b][0]))
+        y0, y1 = sorted((nodes[a][1], nodes[b][1]))
         for i, p in enumerate(nodes):
+            if not (x0 - WELD < p[0] < x1 + WELD and y0 - WELD < p[1] < y1 + WELD):
+                continue
             along, away = segment_position(p, nodes[a], nodes[b])
             if i in (a, b) or (away < WELD and 0 < along < math.dist(nodes[a], nodes[b])):
                 on.append((math.dist(nodes[a], p), i))

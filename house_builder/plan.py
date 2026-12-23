@@ -28,6 +28,25 @@ class Wall:
     slope: float = 0.0  # Of the roof above, in degrees. 90 is a gable, 0 is up to the roof.
 
 
+@dataclass(frozen=True)
+class Fold:
+    """A straight cut in the roof. Its ends and crossings each have a height.
+
+    It runs from wall to wall. An end that is ``loose`` stops where it is.
+    """
+
+    points: tuple[tuple[float, float, float], ...]
+    loose: tuple[bool, bool] = (False, False)
+
+
+@dataclass
+class Apart:
+    """A room with a roof of its own: a place in it, and corners at a height of their own."""
+
+    spot: Point
+    tops: dict[int, float] = field(default_factory=dict)
+
+
 def segment_position(p: Point, a: Point, b: Point) -> tuple[float, float]:
     """Metres along the line a-b to the spot nearest ``p``, and the distance to the line."""
     length = math.dist(a, b)
@@ -71,16 +90,28 @@ class Plan:
     walls: list[Wall] = field(default_factory=list)
     curves: dict[int, float] = field(default_factory=dict)  # Radius of each rounded corner.
     curve_steps: int = 12  # Straight pieces in a quarter turn.
+    tops: dict[int, float] = field(default_factory=dict)  # Corners at a height of their own.
+    folds: list[Fold] = field(default_factory=list)
+    apart: list[Apart] = field(default_factory=list)  # The other rooms share their roofs.
 
     @classmethod
-    def from_walls(cls, points, walls, curves=None) -> "Plan":
+    def from_walls(cls, points, walls, curves=None, tops=None, folds=(), apart=()) -> "Plan":
         """Clean up loose walls: merge close points and split walls where they meet."""
         plan = cls()
         for w in walls:
             plan.add_wall(points[w.a], points[w.b], w.height, w.thickness, w.slope)
         used = {i for w in walls for i in (w.a, w.b)}
         plan.curve_at({points[i]: r for i, r in (curves or {}).items() if i in used})
+        plan.top_at({points[i]: z for i, z in (tops or {}).items() if i in used})
+        plan.folds = list(folds)
+        for room in apart:
+            plan.apart.append(Apart(room.spot))
+            plan.top_at({points[i]: z for i, z in room.tops.items() if i in used}, len(plan.apart))
         return plan
+
+    def tops_of(self, group: int) -> dict[int, float]:
+        """The heights of corners for the shared roofs, 0, or for a room with its own."""
+        return self.apart[group - 1].tops if group else self.tops
 
     def curve_at(self, radii: dict[Point, float]) -> None:
         """Round the corners at these points."""
@@ -89,8 +120,17 @@ class Plan:
                 if radius > 0 and math.dist(p, place) < MERGE_DISTANCE:
                     self.curves[i] = radius
 
+    def top_at(self, heights: dict[Point, float], group: int = 0) -> None:
+        """Move the tops of the corners at these points."""
+        for place, height in heights.items():
+            for i, p in enumerate(self.points):
+                if math.dist(p, place) < MERGE_DISTANCE:
+                    self.tops_of(group)[i] = height
+
     def copy(self) -> "Plan":
-        return Plan(list(self.points), list(self.walls), dict(self.curves), self.curve_steps)
+        return Plan(list(self.points), list(self.walls), dict(self.curves), self.curve_steps,
+                    dict(self.tops), list(self.folds),
+                    [Apart(a.spot, dict(a.tops)) for a in self.apart])
 
     def ends(self, wall: Wall) -> tuple[Point, Point]:
         return self.points[wall.a], self.points[wall.b]
@@ -127,14 +167,19 @@ class Plan:
         self._point(p)
 
     def resized(self, index: int, height: float, thickness: float) -> "Plan":
-        walls = list(self.walls)
-        walls[index] = replace(walls[index], height=height, thickness=thickness)
-        return Plan(list(self.points), walls, dict(self.curves), self.curve_steps)
+        result = self.copy()
+        wall = result.walls[index] = replace(self.walls[index], height=height, thickness=thickness)
+        for end in (wall.a, wall.b):
+            for group in range(len(self.apart) + 1):
+                result.tops_of(group).pop(end, None)
+        return result
 
     def sloped(self, indices, slope: float) -> "Plan":
         """The plan with another roof slope above some walls."""
-        walls = [replace(w, slope=slope) if i in indices else w for i, w in enumerate(self.walls)]
-        return Plan(list(self.points), walls, dict(self.curves), self.curve_steps)
+        result = self.copy()
+        for i in indices:
+            result.walls[i] = replace(self.walls[i], slope=slope)
+        return result
 
     def remove_wall(self, index: int) -> None:
         """Remove a wall, and rejoin any straight wall it had split in two."""
@@ -163,6 +208,11 @@ class Plan:
             used.index(i): r for i, r in self.curves.items()
             if sum(i in (w.a, w.b) for w in self.walls) > 1
         }
+        for group in range(len(self.apart) + 1):
+            tops = self.tops_of(group)
+            kept = {used.index(i): z for i, z in tops.items() if i in used}
+            tops.clear()
+            tops.update(kept)
         self.walls = [replace(w, a=used.index(w.a), b=used.index(w.b)) for w in self.walls]
 
     def bend(self, point: int) -> tuple[int, int, float] | None:
@@ -338,6 +388,12 @@ class Layout:
         self.straight = len(plan.walls)
         plan, self.curves = plan.flattened()
         self.plan = plan
+        self.sheets: list = []  # What was shaped by hand of the roof, see shape.py.
+        if plan.walls and (self.source.tops or self.source.folds or self.source.apart):
+            from .shape import lower  # It needs layouts itself.
+
+            self.plan = plan = Plan(plan.points, list(plan.walls))
+            self.sheets = lower(self)
         self.left: dict[tuple[int, int], Point] = {}
         self.right: dict[tuple[int, int], Point] = {}
         # Wall that carries the extra face where two corners don't meet.
@@ -363,6 +419,14 @@ class Layout:
         self.loop_of = {s: loop for loop in self.loops for s in loop.sides}
         indoors = self.rooms + [o for o in self.outsides if self.enclosing_room(o)]
         self._inside = {s for loop in indoors for s in loop.sides}
+
+    def sheet_over(self, loop: Loop):
+        """The sheet that a room reaches up to, if its roof was shaped by hand."""
+        p, q = loop.centre[:2]
+        n = (p[1] - q[1], q[0] - p[0])
+        size = math.hypot(*n) * 100
+        spot = ((p[0] + q[0]) / 2 + n[0] / size, (p[1] + q[1]) / 2 + n[1] / size)
+        return next((s for s in self.sheets if s.covers(spot)), None)
 
     def is_inside(self, side) -> bool:
         """Whether a side faces a room, as opposed to the open air."""

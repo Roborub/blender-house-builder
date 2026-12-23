@@ -6,7 +6,8 @@ import bpy
 
 from . import exterior_objects, room_records, stair_objects
 from .drawn import (
-    all_plans, clear_away, find_building, keep_open, plan_object, read_plan, rebuild,
+    all_plans, clear_away, find_building, keep_open, own_roof, plan_object, read_plan, rebuild,
+    set_own_roof,
 )
 from .meshes import remove
 from .overlay import draw_room
@@ -152,6 +153,25 @@ class HOUSE_OT_remove_room(StoreyOperator, bpy.types.Operator):
             go_to(context, building)
         elif below:
             go_to(context, below)
+
+
+class HOUSE_OT_own_roof(StoreyOperator, bpy.types.Operator):
+    bl_idname = "house_builder.own_roof"
+    bl_label = "Separate Roof"
+    bl_description = (
+        "Give the selected room a roof of its own, which can be lower or higher than the one beside "
+        "it, like on a garage. Raise or lower it with Slope Roof: hold Ctrl and drag one of its "
+        "walls. Press again to let it share the roof"
+    )
+
+    poll = HOUSE_OT_remove_room.poll
+
+    def run(self, context, building):
+        source = plan_object(building)
+        rebuild(building)  # The points may have been edited by hand.
+        outline = room_records.outline(room_records.active(source.house_builder))
+        set_own_roof(building, outline, not own_roof(source, outline))
+        go_to(context, building)
 
 
 def draw_hint(layout) -> None:

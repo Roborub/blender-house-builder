@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from .exterior_params import ExteriorParams
 from .materials import METAL, ROOF, TRIM
-from .meshdata import MeshData
+from .meshdata import MeshData, face_normal
 from .plan import Point
 from .regions import spread
 from .solids import slab, tube
@@ -33,6 +33,8 @@ class RoofEdge:
     rakes: dict[int, float] = field(default_factory=dict)  # How far it reaches over gables.
     pitches: list[float] = field(default_factory=list)  # In degrees. 90 is upright.
     failed: bool = False  # It is flat because its slopes don't meet.
+    shaped: bool = False  # Shaped by hand. Its heights are in metres and have no common edge.
+    drop: float = 0.0  # How much lower its underside is at the edge than at the wall.
 
     def piece(self, i: int):
         """The start of one piece on the wall and on the edge, its direction and length."""
@@ -63,15 +65,19 @@ def add_eaves(mesh: MeshData, roof: RoofEdge, params: ExteriorParams) -> None:
         a, d, out, length, depth = found
         if kind == "RAFTERS" and i not in roof.gables and depth > 0.08:
             for u in _places(length, params.eaves_spacing, 0.06):
-                profile = [(0.0, z - 0.14), (depth - 0.03, z - 0.08), (depth - 0.03, z), (0.0, z)]
+                end = z - roof.drop * (1 - 0.03 / depth)
+                profile = [(0.0, z - 0.14), (depth - 0.03, end - 0.08), (depth - 0.03, end),
+                           (0.0, z)]
                 slab(mesh, profile, (a[0] + d[0] * u, a[1] + d[1] * u), out, 0.05, TRIM)
         elif kind == "BRACKETS" and depth > 0.08:
             reach, tall = min(depth - 0.03, 0.5), min(max(0.25, depth), 0.5)
             curve = [(reach * (1 - 0.85 * math.sin(math.pi / 2 * k / 6)),
                       z - tall * (0.2 + 0.8 * (1 - math.cos(math.pi / 2 * k / 6))))
                      for k in range(7)]
+            shape = [(0.0, z), (0.0, z - tall), *curve[::-1], (reach, z)]
+            shape = [(r, h - roof.drop * r / depth) for r, h in shape]
             for u in _places(length, params.eaves_spacing, 0.1):
-                slab(mesh, [(0.0, z), (0.0, z - tall), *curve[::-1], (reach, z)],
+                slab(mesh, shape,
                      (a[0] + d[0] * u, a[1] + d[1] * u), out, 0.07, TRIM)
         elif kind == "DENTILS" and length > 0.3:
             for u in _places(length, 0.16, 0.08):
@@ -180,7 +186,7 @@ def add_ridge_vents(mesh: MeshData, roof: RoofEdge, params: ExteriorParams) -> N
         for p, q in zip(corners, corners[1:] + corners[:1]):
             if p[2] > 0.3 and abs(p[2] - q[2]) < 1e-4 and math.dist(p, q) > 0.8:
                 ends = sorted((tuple(round(c, 3) for c in p), tuple(round(c, 3) for c in q)))
-                sides.setdefault(tuple(ends), []).append(i)
+                sides.setdefault(tuple(ends), []).append(corners)
     for (p, q), faces in sides.items():
         if len(faces) != 2:
             continue
@@ -188,12 +194,29 @@ def add_ridge_vents(mesh: MeshData, roof: RoofEdge, params: ExteriorParams) -> N
         d = ((q[0] - p[0]) / length, (q[1] - p[1]) / length)
         z = roof.top + p[2] * roof.slope
         half, thick = 0.16, 0.05
-        drop = half * roof.slope
         across = (-d[1], d[0])
         start = (p[0] + d[0] * length / 2, p[1] + d[1] * length / 2)
-        profile = [(-half, z - drop), (0.0, z), (half, z - drop), (half, z - drop + thick),
-                   (0.0, z + thick), (-half, z - drop + thick)]
+        drops = [half * roof.slope] * 2
+        if roof.shaped:
+            drops = _falls(sides[p, q], start, across, half)
+            if min(drops) < 0.02:
+                continue  # Not a ridge, but a bend in the slope or a valley.
+        left, right = drops
+        profile = [(-half, z - left), (0.0, z), (half, z - right), (half, z - right + thick),
+                   (0.0, z + thick), (-half, z - left + thick)]
         slab(mesh, profile, start, across, length - 0.3, roof.material)
+
+
+def _falls(faces, start, across, half: float) -> list[float]:
+    """How far the slopes on both sides of a line go down over a distance."""
+    result = [0.0, 0.0]
+    for corners in faces:
+        middle = [sum(c) / len(corners) for c in zip(*corners)]
+        side = sum((m - s) * a for m, s, a in zip(middle, start, across))
+        n = face_normal(corners)
+        fall = (n[0] * across[0] + n[1] * across[1]) / n[2] * math.copysign(half, side)
+        result[side > 0] = fall
+    return result
 
 
 def add_gable_vents(mesh: MeshData, roof: RoofEdge, params: ExteriorParams, tall=()) -> None:
@@ -209,9 +232,12 @@ def add_gable_vents(mesh: MeshData, roof: RoofEdge, params: ExteriorParams, tall
         a, b = roof.edge[i], roof.edge[(i + 1) % len(roof.edge)]
         length = math.dist(a, b)
         d = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
-        peak = max(corners, key=lambda c: c[2])
+        high = max(c[2] for c in corners)
+        tops = [c for c in corners if c[2] > high - 1e-3]
+        peak = [sum(c) / len(tops) for c in zip(*tops)]
         height = peak[2] * roof.slope
-        if height < 0.7 or any(c.matches(a, (d[1], -d[0])) for c in tall):
+        level = all(c in tops or c[2] < 1e-3 for c in corners) and len(tops) > 1
+        if height < 0.7 or level and roof.shaped or any(c.matches(a, (d[1], -d[0])) for c in tall):
             continue
         size = min(0.6, height * 0.36)
         u = (peak[0] - a[0]) * d[0] + (peak[1] - a[1]) * d[1]

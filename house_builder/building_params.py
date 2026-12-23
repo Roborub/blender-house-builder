@@ -68,6 +68,14 @@ class BuildingParams:
     vaulted: bool = setting(
         False, "Follow Roof", "The ceiling follows the slopes of the roof", unit="NONE"
     )
+    flat_ceiling: bool = setting(
+        False, "Flat Ceiling", "Where the roof was shaped by hand, the ceiling is level from a "
+        "height on, with an attic above it", unit="NONE"
+    )
+    ceiling_height: float = setting(
+        2.7, "Ceiling Height", "Height of the flat ceiling. It follows the roof where that is lower",
+        0.5, 20.0
+    )
     roof: str = setting("HIP", "Roof", "Shape of the roof", unit="NONE", items=ROOFS)
     roof_pitch: float = setting(30.0, "Pitch", "Roof slope in degrees", 5.0, 60.0, "NONE")
     roof_overhang: float = setting(
@@ -115,7 +123,8 @@ class BuildingParams:
 
 
 ROOM_SETTINGS = (
-    "floor", "ceiling", "vaulted", "roof", "roof_pitch", "roof_overhang", "roof_thickness", "base_trim",
+    "floor", "ceiling", "vaulted", "flat_ceiling", "ceiling_height", "roof",
+    "roof_pitch", "roof_overhang", "roof_thickness", "base_trim",
     "base_size", "middle_trim", "middle_size", "middle_height", "crown_trim", "crown_size",
     "support", "support_size", "support_spacing", "wall_material", "floor_material",
     "ceiling_material", "trim_material", "roof_material", "pillar_material",

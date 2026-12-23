@@ -16,8 +16,10 @@ from .draw_tool import HOUSE_OT_draw_walls
 from .edit_tool import MODES, HOUSE_OT_edit_walls
 from .drawn import (
     HEIGHT,
+    SHAPED,
     THICKNESS,
     find_building,
+    own_roof,
     plan_object,
     rebuild,
     show_covers,
@@ -27,7 +29,9 @@ from .meshes import with_role
 from .overlay import is_imperial
 from .plan import area
 from .properties import blender_property, read_params
-from .room_tool import HOUSE_OT_pick_room, HOUSE_OT_remove_room, draw_hint, draw_rooms
+from .room_tool import (
+    HOUSE_OT_own_roof, HOUSE_OT_pick_room, HOUSE_OT_remove_room, draw_hint, draw_rooms,
+)
 from .state import is_paused, paused
 from .storey_ui import CLASSES as STOREY_CLASSES
 from .storey_ui import draw_storeys
@@ -356,9 +360,15 @@ class HOUSE_PT_building(bpy.types.Panel):
                     column.prop(settings, name)
 
         group("floor", *(("floor_thickness",) if settings is whole else ()))
-        group("ceiling", "vaulted")
+        shaped = building and plan_object(building).get(SHAPED)
+        flat = ("flat_ceiling", "ceiling_height") if settings.flat_ceiling else ("flat_ceiling",)
+        group("ceiling", *(flat if shaped else ("vaulted",)))
         pitch = () if settings.roof == "FLAT" else ("roof_pitch",)
         group("roof", *pitch, "roof_overhang", "roof_thickness")
+        if building and settings is not whole and len(whole.rooms) > 1:
+            source = plan_object(building)
+            layout.operator(HOUSE_OT_own_roof.bl_idname, icon="MOD_BUILD", depress=own_roof(
+                source, room_records.outline(settings)))
         group("base_trim", "base_size")
         group("middle_trim", "middle_size", "middle_height")
         group("crown_trim", "crown_size")
@@ -419,6 +429,7 @@ CLASSES = (
     HOUSE_OT_edit_walls,
     HOUSE_OT_pick_room,
     HOUSE_OT_remove_room,
+    HOUSE_OT_own_roof,
     HOUSE_OT_edit_plan,
     HOUSE_OT_resize_walls,
     HOUSE_OT_export_building,

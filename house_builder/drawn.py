@@ -6,6 +6,7 @@ own Edit Mode. The other objects are generated from it and follow it around.
 
 from __future__ import annotations
 
+import json
 import math
 from collections import Counter
 
@@ -19,18 +20,23 @@ from .attic import spaces
 from .building import (
     Around, base_level, build_collision, build_parts, find_gables, footprint,
     ground_level, outlines,
-    pitch_above, roof_edges, vaulted_rooms,
+    roof_edges, vaulted_rooms, with_shape,
 )
 from .building_params import WallSettings
 from .exterior_params import ExteriorParams
 from .looks import add_prefixes
 from .materials import WALL, choice
-from .meshes import SMOOTH_ANGLE, ROLE_KEY, add_surface, new_mesh, remove, smooth, swap_mesh, with_role
+from .meshes import (
+    MADE_KEY, ROLE_KEY, SMOOTH_ANGLE, add_surface, fingerprint, is_current, new_mesh, remember,
+    remove, smooth, swap_mesh, with_role,
+)
+from .meshdata import MeshData
 from .openings import place
 from .parts import OBJECTS, ON_ROOF, divide, hull_object, merge
-from .plan import Layout, Plan, Wall
+from .plan import Apart, Fold, Layout, Plan, Wall, contains
 from .porch import Site, porch_collision, porch_parts
 from .properties import write_params
+from .shape import all_sheets, has_shape, inner_point, with_own_roof, without_shape
 from .state import paused
 from .storeys import (  # noqa: F401
     STOREY_KEY, find_storey as find_building, ground, is_cut_open, neighbours, plan_object, storeys,
@@ -39,12 +45,17 @@ from .storeys import (  # noqa: F401
 PART_KEY = "house_builder_part"
 HEIGHT, THICKNESS, SLOPE = "wall_height", "wall_thickness", "wall_slope"
 CURVE = "curve_radius"  # Stored on the plan's points. 0 is a sharp corner.
+TOP = "wall_top"  # The same, for corners that went up or down. 0 is as high as the walls.
+APART = "house_builder_apart"  # The rooms with a roof of their own, in the same way.
+SHAPED = "house_builder_shaped"  # Whether the roof was shaped by hand.
+FOLDS = "house_builder_folds"  # The cuts in the roof, as JSON on the plan object.
 UPPER_FLOOR = 0.3  # Thickness of the floor between two storeys, to start with.
 CHIMNEY = "Chimney"  # Made after all storeys, because it goes up through their roofs.
 COVERS = (*ON_ROOF, CHIMNEY)  # What hides the rooms from above.
 ROOF_FAILED = "house_builder_roof_failed"  # Whether slopes don't meet, so it is flat.
 ROOM = "room"  # Stored on the faces of parts: the room's place in the list, from 1.
 
+_shaped: dict[str, tuple] = {}  # What shaped_plan found last for each storey.
 _gables: dict[str, tuple] = {}  # What add_gables found last for each storey.
 _slopes: dict[str, tuple] = {}  # The same for slopes_above.
 _open: set[str] = set()  # Buildings without their top, while a tool is at work.
@@ -115,7 +126,7 @@ def add_storey(building, plan: Plan | None = None) -> bpy.types.Collection:
     top = stack[-1]
     below = plan_object(top)
     if plan is None:
-        plan = outside_walls(read_plan(below))
+        plan = without_shape(outside_walls(read_plan(below)))
     if not plan.walls:
         raise ValueError("Draw some walls on the floor below first")
     storey = _new_storey(first, f"{first.name}_Floor{len(stack) + 1}", below.house_builder)
@@ -195,6 +206,8 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
         points = [v.co.xy[:] for v in bm.verts]
         radius = bm.verts.layers.float.get(CURVE)
         radii = [v[radius] for v in bm.verts] if radius else []
+        top = bm.verts.layers.float.get(TOP)
+        tops = [v[top] for v in bm.verts] if top else []
         height = bm.edges.layers.float.get(HEIGHT)
         thickness = bm.edges.layers.float.get(THICKNESS)
         slope = bm.edges.layers.float.get(SLOPE)
@@ -207,6 +220,8 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
         points = [v.co.xy[:] for v in mesh.vertices]
         radius = mesh.attributes.get(CURVE)
         radii = [d.value for d in radius.data] if radius else []
+        top = mesh.attributes.get(TOP)
+        tops = [d.value for d in top.data] if top else []
         sizes = []
         for key in (HEIGHT, THICKNESS, SLOPE):
             attribute = mesh.attributes.get(key)
@@ -215,7 +230,14 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
                 attribute.data.foreach_get("value", values)
             sizes.append([round(v, 5) for v in values])  # Undo single precision.
         walls = [wall(*e.vertices, *size) for e, *size in zip(mesh.edges, *sizes)]
-    plan = Plan.from_walls(points, walls, {i: round(r, 5) for i, r in enumerate(radii) if r > 0})
+    folds = [Fold(tuple(map(tuple, fold["points"])), tuple(fold["loose"]))
+             if isinstance(fold, dict) else Fold(tuple(map(tuple, fold)))
+             for fold in json.loads(obj.get(FOLDS, "[]"))]
+    plan = Plan.from_walls(points, walls, {i: round(r, 5) for i, r in enumerate(radii) if r > 0},
+                           {i: round(z, 5) for i, z in enumerate(tops) if z > 0}, folds)
+    for room in json.loads(obj.get(APART, "[]")):
+        plan.apart.append(Apart(tuple(room["spot"])))
+        plan.top_at({(x, y): z for x, y, z in room["tops"]}, len(plan.apart))
     plan.curve_steps = obj.house_builder.curve_steps
     return plan
 
@@ -231,6 +253,12 @@ def write_plan(obj, plan: Plan) -> None:
         attribute.data.foreach_set("value", values)
     radius = mesh.attributes.get(CURVE) or mesh.attributes.new(CURVE, "FLOAT", "POINT")
     radius.data.foreach_set("value", [plan.curves.get(i, 0.0) for i in range(len(plan.points))])
+    top = mesh.attributes.get(TOP) or mesh.attributes.new(TOP, "FLOAT", "POINT")
+    top.data.foreach_set("value", [plan.tops.get(i, 0.0) for i in range(len(plan.points))])
+    obj[FOLDS] = json.dumps([{"points": f.points, "loose": f.loose} for f in plan.folds])
+    obj[APART] = json.dumps([
+        {"spot": room.spot, "tops": [(*plan.points[i], z) for i, z in room.tops.items()]}
+        for room in plan.apart])
     openings.number_walls(mesh)
     mesh.update()
 
@@ -247,7 +275,7 @@ def layout_of(collection, plan: Plan | None = None) -> Layout:
 
 def slopes_above(collection) -> tuple:
     """The roofs of a storey and its rooms that follow them, for dormers. Kept until they change."""
-    layout = Layout(_plan_of(collection))
+    layout = Layout(read_plan(plan_object(collection)))
     settings = plan_object(collection).house_builder
     styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
     above = _around(collection).above
@@ -266,11 +294,41 @@ def add_gables(collection, layout: Layout, styles) -> None:
     layout.gables = _gables[collection.name][1]
 
 
-def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
+def shaped_plan(collection, plan: Plan) -> Plan:
+    """The plan with its roof as cuts and heights, to shape it by hand. Kept until it changes."""
+    settings = plan_object(collection).house_builder
+    layout = Layout(plan)
+    styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
+    above = _around(collection).above
+    key = repr((plan, styles, above))
+    if _shaped.get(collection.name, ("",))[0] != key:
+        _shaped[collection.name] = key, with_shape(plan, styles, above)
+    return _shaped[collection.name][1].copy()
+
+
+def own_roof(source, outline) -> bool:
+    """Whether the room with this outline has a roof of its own."""
+    return any(contains(outline, room["spot"]) for room in json.loads(source.get(APART, "[]")))
+
+
+def set_own_roof(collection, outline, own: bool) -> None:
+    """Give a room a roof of its own, or let it share the one of the rooms beside it.
+
+    The roof keeps its shape, or starts as the one from the settings if it has none yet.
+    """
+    plan = read_plan(plan_object(collection))
+    spot = inner_point(outline)
+    shaped = any(has_shape(plan, sheet) for sheet in all_sheets(plan))
+    plan = with_own_roof(plan, spot, own)
+    rebuild(collection, plan if shaped or not own else shaped_plan(collection, plan))
+
+
+def rebuild(collection, plan: Plan | None = None, draft: bool = False,
+            roof: bool = False) -> None:
     """Regenerate a storey, and what it changes above and below. See _rebuild."""
     if not draft:
         add_prefixes()
-    _rebuild(collection, plan, draft)
+    _rebuild(collection, plan, draft, roof)
     if draft:
         return
     if set_levels(collection):  # Stairs got longer or shorter, and so did their openings.
@@ -309,8 +367,6 @@ def _sync_on_roof(stack) -> None:
     for storey in stack:
         source = plan_object(storey)
         texture_size = source.house_builder.texture_size
-        for hull in with_role(storey, fixtures.HULL_ROLE):
-            remove(hull)
         fixtures.sync_vents(storey, levels[storey], roofs, _covers_hidden(storey), texture_size)
         layout = layout_of(storey, _plan_of(storey))
         placed = place(layout, [openings.read(o) for o in openings.objects_of(storey)])
@@ -320,7 +376,7 @@ def _sync_on_roof(stack) -> None:
         chimneys, hulls = fixtures.sync_fireplaces(
             storey, layout, placed, _height(source), levels[storey], roofs, ground, texture_size)
         _place_part(storey, CHIMNEY, chimneys if chimneys.faces else None)
-        _add_hulls(storey, source, hulls, fixtures.HULL_ROLE)
+        _set_hulls(storey, source, hulls, fixtures.HULL_ROLE)
 
 
 def _ground(storey, layout, around) -> float:
@@ -413,18 +469,6 @@ def _outlines(collection, switch=None) -> list:
     return outlines(layout, styles, switch)
 
 
-def roof_above(collection, wall: int) -> tuple[float | None, str]:
-    """How steep the roof above an outside wall is, or None, and the kind of roof."""
-    source = plan_object(collection)
-    settings = source.house_builder
-    layout = Layout(read_plan(source))
-    styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
-    edges = roof_edges(layout, styles, _around(collection).above)
-    inner = next((layout.loop_of[(wall, s)] for s in (0, 1) if layout.is_inside((wall, s))), None)
-    kind = next((s.roof for r, s in zip(layout.rooms, styles) if r is inner), "NONE")
-    return pitch_above(edges, layout, wall), kind
-
-
 def _footprint(collection) -> list:
     try:
         return footprint(Layout(read_plan(plan_object(collection))))
@@ -441,11 +485,13 @@ def _site(collection, layout, params, styles, around, exterior) -> Site:
         house=footprint(layout), walls=[(*layout.plan.ends(w), w.thickness / 2)
                                         for w in layout.plan.walls],
         base=base, ledge=exterior.foundation_ledge if exterior.foundation == "SOLID" else 0.0,
-        ceiling=max((w.height for w in layout.plan.walls), default=2.7),
+        ceiling=max((w.height for w in (layout.source if layout.sheets else layout.plan).walls),
+                    default=2.7),
         roof=Counter(styles or [params]).most_common(1)[0][0],
         outer=choice(WALL, params.outside_material), exterior=exterior)
-    if any(s.vaulted for s in styles):
-        site.spaces = spaces(layout, styles, roof_edges(layout, styles, around.above))
+    if layout.sheets or any(s.vaulted for s in styles):
+        site.spaces = spaces(
+            layout, styles, roof_edges(layout, styles, around.above, shaped=False))
     if above:
         site.above = _footprint(above)
     if below:
@@ -464,12 +510,13 @@ def site_of(collection) -> Site:
     return _site(collection, layout, params, styles, _around(collection), exterior_of(collection))
 
 
-def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
+def _rebuild(collection, plan: Plan | None = None, draft: bool = False,
+             roof: bool = False) -> None:
     """Regenerate every part. Changes nothing if the plan can't be built.
 
     Without ``plan`` the walls come from the plan object, and doors and windows follow
     any walls that were moved there. A ``draft`` is for previews. It leaves the roof, the
-    ceiling and the collision as they are, and leaves out UVs.
+    ceiling and the collision as they are, and leaves out UVs. With ``roof`` it does the roof too.
     """
     source = plan_object(collection)
     settings = source.house_builder
@@ -497,7 +544,7 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
     around.porches = [outline for _, outline, _ in porches]
     around.steps = [point for point, _ in site.steps]
     problems = []
-    dormers = [] if draft else fixtures.dormers_of(collection)
+    dormers = [] if draft and not roof else fixtures.dormers_of(collection)
     parts = build_parts(layout, params, cuts, styles, around, exterior, problems, dormers)
     source[ROOF_FAILED] = bool(problems)
     for obj, outline, chosen in porches:
@@ -506,20 +553,29 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
         merge(parts, made)
     parts = divide(parts)
     if source.mode != "EDIT":
+        if plan.apart and not draft:  # Walls may have moved closer to these places.
+            for room in plan.apart:
+                walls = next((r.centre for r in layout.rooms if contains(r.centre, room.spot)), None)
+                room.spot = inner_point(walls) if walls else room.spot
         write_plan(source, plan)
+    source[SHAPED] = bool(layout.sheets)
     if not draft:
         room_records.write(settings, layout, matches)
     numbers = [0 if i is None else i + 1 for i, _ in room_records.match(settings, layout)]
 
     old = {o[PART_KEY]: o for o in with_role(collection, "PART")}
     for name in OBJECTS:
-        if draft and name in COVERS and name != "Gables":
+        if draft and not roof and name in COVERS and name != "Gables":
             continue
         if name not in parts:
             if name in old:
                 remove(old[name])
             continue
         data = parts[name]
+        curves = params.curve_steps if layout.curves else 0
+        key = fingerprint(data, params.texture_size, curves, numbers)
+        if is_current(old.get(name), key, data, uvs=not draft):
+            continue
         mesh = new_mesh(f"{collection.name}_{name}", data)
         add_surface(mesh, data, params.texture_size, uvs=not draft)
         if any(room >= 0 for room in data.rooms):
@@ -532,9 +588,12 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
             if name in {"Roof", "RoofTrim"}:
                 pieces = max(2, pieces // 2)
             smooth(mesh, min(SMOOTH_ANGLE, 1.3 * math.pi / 2 / pieces))
-        _place(collection, source, old.get(name), mesh, name)
+        remember(_place(collection, source, old.get(name), mesh, name), key, uvs=not draft)
     show_covers(collection)
     openings.sync(collection, source, layout, objects, placed, params.texture_size, draft)
+    if roof or not draft:
+        hidden = _covers_hidden(collection)
+        fixtures.sync_dormers(collection, dormers, hidden, params.texture_size)
     if draft:
         return
     hulls = [(hull_object(name, parts), piece)
@@ -542,27 +601,34 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
                  layout, params, cuts, styles, around, exterior).items() for piece in group]
     for obj, outline, chosen in porches:
         hulls += [(obj.name, piece) for piece in porch_collision(outline, chosen, site)]
-    fixtures.sync_dormers(collection, dormers, _covers_hidden(collection), params.texture_size)
     if around.below is None:
         hulls += fixtures.sync_steps(collection, -site.ground, params.texture_size)
     fixtures.note_count(collection, source)
-    for obj in with_role(collection, "COLLISION"):
-        if obj[ROLE_KEY] not in {stair_objects.HULL_ROLE, fixtures.HULL_ROLE}:
-            remove(obj)
-    _add_hulls(collection, source, hulls, "COLLISION")
+    _set_hulls(collection, source, hulls, "COLLISION")
 
 
 _CURVED = {"Walls", "ExteriorWalls", "Roof", "RoofTrim", "Foundation", "Siding", "ExteriorTrim"}
 
 
-def _add_hulls(collection, source, hulls, role: str) -> None:
-    """Add collision: pairs of the part or object that it belongs to, and a convex mesh."""
+def _set_hulls(collection, source, hulls, role: str) -> None:
+    """Replace collision: pairs of the part or object that it belongs to, and a convex mesh."""
+    if role == "COLLISION":
+        others = {stair_objects.HULL_ROLE, fixtures.HULL_ROLE}
+        old = [o for o in with_role(collection, role) if o[ROLE_KEY] not in others]
+    else:
+        old = with_role(collection, role)
+    key = fingerprint(MeshData(), [(name, fingerprint(piece)) for name, piece in hulls])
+    if len(old) == len(hulls) and all(o.get(MADE_KEY) == key for o in old):
+        return
+    for obj in old:
+        remove(obj)
     word = role.title().replace("_", "")
     for i, (name, piece) in enumerate(hulls):
         mesh = new_mesh(f"{collection.name}_{word}_{i:02d}", piece)
         obj = bpy.data.objects.new(mesh.name, mesh)
         obj[ROLE_KEY] = role if role != "COLLISION" else f"{role}_{i:03d}"
         obj[PART_KEY] = name
+        obj[MADE_KEY] = key
         obj.parent = source
         collection.objects.link(obj)
         obj.display_type = "WIRE"
@@ -577,10 +643,15 @@ def _place_part(collection, name: str, data) -> None:
         if old:
             remove(old)
         return
-    mesh = new_mesh(f"{collection.name}_{name}", data)
-    add_surface(mesh, data, source.house_builder.texture_size)
-    smooth(mesh)
-    _place(collection, source, old, mesh, name).hide_viewport = _covers_hidden(collection)
+    texture_size = source.house_builder.texture_size
+    key = fingerprint(data, texture_size)
+    if not is_current(old, key, data):
+        mesh = new_mesh(f"{collection.name}_{name}", data)
+        add_surface(mesh, data, texture_size)
+        smooth(mesh)
+        old = _place(collection, source, old, mesh, name)
+        remember(old, key)
+    old.hide_viewport = _covers_hidden(collection)
 
 
 def _place(collection, source, obj, mesh, part):
