@@ -84,11 +84,14 @@ class MeshData:
         return found
 
     def face(self, points: list[Vec], outward: Vec, material: str, island: int | None = None,
-             start: float | None = None):
+             start: float | None = None, shift: float | None = None):
         """Add a flat face, winding it so its normal points along ``outward``.
 
-        ``start`` is where the texture is, in metres, at the first point.
+        ``start`` is where the texture is, in metres, at the first point. A part of a face from
+        another mesh has the ``shift`` that shift_of gives there.
         """
+        if shift is not None:
+            self._shifts[len(self.faces)] = shift
         if start is not None:
             u = normalize(cross((0.0, 0.0, 1.0), outward))
             self._shifts[len(self.faces)] = start - dot(points[0], u)
@@ -99,6 +102,9 @@ class MeshData:
         self.materials.append(material)
         self.rooms.append(int(room or -1))
         self.islands.append(self.new_island() if island is None else island)
+
+    def shift_of(self, face: int) -> float | None:
+        return self._shifts.get(face)
 
     def box(self, low: Vec, high: Vec, material: str, skip: tuple[str, ...] = ()):
         """Axis-aligned box. ``skip`` names hidden sides such as ``-z``."""

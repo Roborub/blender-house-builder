@@ -7,9 +7,13 @@ import pytest
 from test_exterior import assert_clean
 from test_shape import draw, vector
 
-from house_builder.building import Around, build_parts, building_heights, find_gables, footprint
+from house_builder.building import (
+    Around, build_collision, build_parts, building_heights, find_gables, footprint,
+)
 from house_builder.building_params import BuildingParams
 from house_builder.exterior_params import ExteriorParams, PorchParams
+from house_builder.opening_params import OpeningParams
+from house_builder.openings import Opening, place
 from house_builder.plan import Layout, area, contains, lerp
 from house_builder.porch import Site, porch_collision, porch_parts
 from house_builder.section_shape import (
@@ -247,13 +251,64 @@ def test_roofs_of_other_rooms_become_sections():
     assert len(made) == 2 and is_shaped(made[1]) and made[1].params.roof_pitch == 25.0
 
 
+def lowered_side(by=-1.5, windows=(), **settings):
+    """A house with one section whose front comes down below the top of the walls."""
+    plan = draw(HOUSE, thickness=0.2)
+    plan.sections = [box(0, 0, 14, 9, roof="GABLE")]
+    made = framed(plan, 0)
+    sheet = all_sheets(made)[0]
+    made = with_heights(made, sheet, {i: sheet.points[i][2] + by for i in (0, 1)})
+    layout = Layout(whole(made))
+    params = BuildingParams(roof="NONE", **settings)
+    layout.gables = find_gables(layout, [params], [])
+    placed = place(layout, list(windows))
+    return layout, params, placed
+
+
+def test_walls_and_ceilings_end_at_a_roof_that_comes_down():
+    layout, params, _ = lowered_side()
+    parts = build_parts(layout, params, [], exterior=ExteriorParams(siding="LAP"))
+    front = 2.7 + 0.4 * math.tan(math.radians(35)) - 1.5
+    for name in ("Walls", "Siding"):
+        assert_clean(parts[name], name)
+        found = [p[2] for p in parts[name].vertices if p[1] < 0.2]
+        assert max(found) < front + 0.2
+        assert max(p[2] for p in parts[name].vertices) == pytest.approx(2.7, abs=0.03)
+    low = min(p[2] for p in parts["Ceiling"].vertices)
+    assert front < low < front + 0.2
+    ceiling = parts["Ceiling"]
+    assert sum(vector(ceiling, i)[2] for i in range(len(ceiling.faces))) == pytest.approx(
+        -13.8 * 8.8, abs=0.01)
+    walls = build_collision(layout, params, [])["Walls"]
+    assert min(max(v[2] for v in piece.vertices) for piece in walls) < front + 0.01
+
+
+def test_windows_do_not_fit_through_a_roof_that_comes_down():
+    window = OpeningParams(kind="WINDOW", width=1.0, height=1.2, bottom=0.9)
+    low, high = Opening(window, (7, 0), (0, -1)), Opening(window, (7, 9), (0, 1))
+    _, _, placed = lowered_side(windows=[low, high])
+    assert placed[0].problem == "It doesn't fit under the roof" and not placed[1].problem
+
+
+def test_a_higher_section_beside_it_keeps_its_walls():
+    layout, params, _ = lowered_side()
+    layout.source.sections.append(box(4, 0, 9, 5, roof="HIP"))
+    parts = build_parts(Layout(layout.source), params, [])
+    assert max(p[2] for p in parts["Walls"].vertices
+               if p[1] < -0.09 and 3.99 < p[0] < 9.01) == pytest.approx(2.7)
+    sides = [i for i in range(len(parts["Walls"].faces)) if all(
+        abs(p[0] - 4) < 1e-3 for p in parts["Walls"].points(i))]
+    assert len({round(parts["Walls"].normal(i)[0]) for i in sides}) == 2
+
+
 def test_a_shaped_roof_stays_when_sections_come():
     plan = draw(HOUSE, thickness=0.2)
     plan.tops = {0: 3.5, 1: 3.5, 2: 2.0, 3: 2.0}
     assert sheets_of(plan)
     added = with_section(plan, box(4, -3, 9, 2))
     assert len(added.sections) == 2 and not added.tops and sheets_of(added) == []
-    assert dict(added.sections[0].tops) == {0: 1.5, 1: 1.5, 2: 0.0, 3: 0.0}
+    assert dict(added.sections[0].tops) == pytest.approx(
+        {0: 0.8, 1: 0.8, 2: -0.7, 3: -0.7})
     assert with_section(plan, box(0, 0, 14, 9)).sections == [box(0, 0, 14, 9)]
     assert without_shape(added).sections == []
 
