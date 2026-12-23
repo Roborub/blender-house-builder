@@ -123,7 +123,7 @@ def planes(roofs: list[RoofEdge]):
     """The outline of every slope, and its height above any point, seen from below."""
     result = []
     for roof in roofs:
-        if roof.shaped:
+        if roof.shaped and not roof.section:
             continue  # Its rooms go by the sheet itself.
         for k, corners in roof.slopes:
             if k in roof.gables:

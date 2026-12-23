@@ -12,11 +12,12 @@ from . import exterior_objects as fixtures
 from . import section_records
 from .building import building_heights
 from .dimensions import format_length
-from .drawn import all_plans, find_building, outlines_above, plan_object, read_plan
+from .drawn import all_plans, find_building, outlines_above, plan_object, read_plan, with_section
 from .overlay import draw_lines, is_imperial
 from .plan import Layout, Plan, Wall, segment_position
 from .polygons import is_simple
 from .porch import moved_edge
+from .section_shape import is_shaped, reshaped
 from .sections import level_of, section, section_at, turned
 from .slope_mode import (
     BAD_COLOR, CUT_COLOR, HELD_COLOR, HOVER_COLOR, LINE_PIXELS, POINT_PIXELS, SHAPE_COLOR,
@@ -190,6 +191,8 @@ class SectionMode:
             self.told = "Click a section first"
         elif key in {"X", "DEL"}:
             self.remove_section(building)
+        elif key == "R" and is_shaped(self.plan.sections[self.chosen]):
+            self.told = "This roof was shaped by hand. Automatic Roof in the panel undoes that"
         else:
             one = self.plan.sections[self.chosen]
             if key == "R":
@@ -219,8 +222,7 @@ class SectionMode:
         if made is None:
             self.told = "Those lines enclose no area"
             return
-        plan = self.plan.copy()
-        plan.sections.append(made)
+        plan = with_section(building, self.plan, made)
         self.line = None
         self.change(building, plan)
         self.choose(building, len(plan.sections) - 1)
@@ -263,7 +265,7 @@ class SectionMode:
                 return
             made = self.made_of(building, box(part["spot"], spot))
             if made:
-                plan.sections.append(made)
+                plan = with_section(building, plan, made)
                 self.held["section"] = len(plan.sections) - 1
         else:
             number = part["number"]
@@ -314,7 +316,7 @@ class SectionMode:
             points[i] = spot
         if points is None or not is_simple(points):
             return None
-        return section(points, one.params, one.name)
+        return reshaped(one, points)
 
     # Feedback
 

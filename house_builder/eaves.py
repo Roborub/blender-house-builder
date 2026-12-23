@@ -36,6 +36,7 @@ class RoofEdge:
     shaped: bool = False  # Shaped by hand. Its heights are in metres and have no common edge.
     section: bool = False  # Of a storey with drawn roof sections. Those can overlap.
     others: list = field(default_factory=list)  # What to cut away of it, see sections.py.
+    solid: list | None = None  # What it takes away of others, if not all below its slopes.
     drop: float = 0.0  # How much lower its underside is at the edge than at the wall.
 
     def piece(self, i: int):

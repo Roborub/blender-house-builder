@@ -105,6 +105,7 @@ class Plan:
     apart: list[Apart] = field(default_factory=list)  # The other rooms share their roofs.
     fronts: list[Front] = field(default_factory=list)
     sections: list = field(default_factory=list)  # Drawn roofs, see sections.py.
+    part: object = None  # For the outline of one section, see section_shape.py.
 
     @classmethod
     def from_walls(cls, points, walls, curves=None, tops=None, folds=(), apart=(),
@@ -145,7 +146,7 @@ class Plan:
         return Plan(list(self.points), list(self.walls), dict(self.curves), self.curve_steps,
                     dict(self.tops), list(self.folds),
                     [Apart(a.spot, dict(a.tops)) for a in self.apart], list(self.fronts),
-                    list(self.sections))
+                    list(self.sections), self.part)
 
     def ends(self, wall: Wall) -> tuple[Point, Point]:
         return self.points[wall.a], self.points[wall.b]

@@ -16,7 +16,7 @@ import bpy
 
 from . import exterior_objects as fixtures
 from . import opening_objects as openings
-from . import room_records, section_records, stair_objects
+from . import room_records, section_records, section_shape, stair_objects
 from .attic import spaces
 from .building import (
     Around, base_level, build_collision, building_heights, build_parts, find_gables, footprint,
@@ -37,6 +37,7 @@ from .parts import OBJECTS, ON_ROOF, divide, hull_object, merge
 from .plan import Apart, Fold, Front, Layout, Plan, Wall, contains
 from .porch import Site, is_under_section, porch_collision, porch_parts
 from .properties import write_params
+from .section_shape import frames
 from .sections import level_of
 from .shape import all_sheets, has_shape, inner_point, with_own_roof, without_shape
 from .state import paused
@@ -319,6 +320,29 @@ def shaped_plan(collection, plan: Plan) -> Plan:
     if _shaped.get(collection.name, ("",))[0] != key:
         _shaped[collection.name] = key, with_shape(plan, styles, above)
     return _shaped[collection.name][1].copy()
+
+
+def shapes_of(collection, plan: Plan) -> list[Plan]:
+    """The plans whose roofs can be shaped by hand: that of the storey, or with roof sections one
+    for each of those and for the roofs beside them. Kept until something changes."""
+    if not plan.sections:
+        return [shaped_plan(collection, plan)]
+    settings = plan_object(collection).house_builder
+    layout = Layout(plan)
+    styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
+    above = _around(collection).above
+    key = repr((plan, styles, above))
+    if _shaped.get(collection.name, ("",))[0] != key:
+        _shaped[collection.name] = key, frames(plan, layout, styles, building_heights(layout), above)
+    return [made.copy() for made in _shaped[collection.name][1]]
+
+
+def with_section(collection, plan: Plan, made) -> Plan:
+    """The plan with a new roof section. A roof that was shaped by hand stays, as sections too."""
+    settings = plan_object(collection).house_builder
+    layout = Layout(plan)
+    styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
+    return section_shape.with_section(plan, made, styles)
 
 
 def own_roof(source, outline) -> bool:

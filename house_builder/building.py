@@ -30,6 +30,7 @@ from .polygons import (
 from .regions import combine, joined, pieces, Shape, spread
 from .shaped_roof import add_shaped, highest, lowest, raised_collision
 from .shape import all_sheets, from_slopes, has_shape, inner_point
+from .section_shape import add_section, fitted_fronts, frame, is_shaped, replaced_rooms
 from .sections import cut_away, level_of, outlines_of, overlap, spaces_of, style_of, whole_lines
 from .siding import add_corner_boards, add_gable_siding, add_siding, width_at
 from .strips import add_strips
@@ -181,13 +182,13 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
         add_gutters(made, edge, exterior, lambda p: _spout_end(p, around, ground))
         add_ridge_vents(made, edge, exterior)
         add_gable_siding(made, edge, exterior, tall)
-        if not (edge.section and edge.shaped):  # Those are the walls below a raised roof.
-            add_gable_vents(made, edge, exterior, tall)
+        add_gable_vents(made, edge, exterior, tall)
         if edge.others:
             made = cut_away(made, edge.others)
             parts["Eaves"].take(made, [True] * len(made.faces))
     if edges:
-        add_strips(parts["Eaves"], layout, placed, exterior, max(s.roof_thickness for s in styles))
+        add_strips(parts["Eaves"], layout, placed, exterior, max(s.roof_thickness for s in styles),
+                   fitted_fronts(layout, heights, around.above))
     outdoors = {**choices(exterior), WALL: outer}
     for name in ("Floor", "Roof", "Foundation", "Siding", "Eaves", "Dormers"):
         parts[name].paint(outdoors)
@@ -846,9 +847,7 @@ def _roofs(mesh: MeshData, layout: Layout, styles, heights, above, edges=None, o
         rooms = [r for r in rooms if not layout.sheet_over(r)]
 
     drawn = [list(s.points) for s in layout.source.sections]
-    # Where sections only reach over a part of a room, its own roof stays whole behind them.
-    replaced = {i for i, r in enumerate(rooms)
-                if sum(overlap(s, r.centre) for s in drawn) > 0.49 * area(r.centre)}
+    replaced = replaced_rooms(rooms, layout.source.sections)
 
     def kind(under):
         """The settings of the roof here, or None without one."""
@@ -868,9 +867,12 @@ def _roofs(mesh: MeshData, layout: Layout, styles, heights, above, edges=None, o
     slope_of = _wall_slopes(layout)
     made_by: list[tuple[RoofEdge, MeshData]] = []
     raised = [level_of(one, layout, heights) for one in layout.source.sections]
-    for one, level in zip(layout.source.sections, raised):
+    for i, (one, level) in enumerate(zip(layout.source.sections, raised)):
         higher = [s for s, z in zip(layout.source.sections, raised) if z > level + TIER]
-        made_by += _section(one, layout, heights, level, higher, above, outer, tall, openings)
+        found = _shaped_section(i, layout, heights, level, above, outer, tall, openings) if (
+            is_shaped(one) or one.fronts) else None
+        made_by += found or _section(
+            one, layout, heights, level, higher, above, outer, tall, openings)
     layers = [[r.centre for r in rooms], above, *([drawn] if drawn else [])]
     for key, shapes in combine(layers, kind).items():
         style = BuildingParams(roof=key[0], roof_pitch=key[1] or 45.0, roof_overhang=key[2],
@@ -934,6 +936,24 @@ def _section(one, layout: Layout, heights, level, higher, above, outer, tall, op
         yield roof, mesh
 
 
+def _shaped_section(number: int, layout: Layout, heights, level, above, outer, tall, openings):
+    """The same for one that was shaped by hand or has gables in front, or None if it has the
+    roof of its settings after all."""
+    houses, mesh = footprint(layout), MeshData()
+    made = frame(layout.source, number, layout, level, above)
+    edges = add_section(mesh, made, layout, heights, above, outer, tall, openings, houses)
+    if edges is None:
+        return None
+    low = min((heights[r.component] for r in layout.rooms
+               if not _is_nested(layout, r) and overlap(edges[0].wall, r.centre) > 1e-4),
+              default=level)
+    if low < level - 1e-3:
+        for wall in _risers(mesh, edges[0], houses, low, level, outer, tall):
+            wall.others = edges[0].others
+            edges.append(wall)
+    return [(edges[0], mesh), *((edge, MeshData()) for edge in edges[1:])]
+
+
 def _risers(mesh: MeshData, roof: RoofEdge, houses, low: float, level: float, outer, tall):
     """Walls below a raised roof, around the part of the house under its outline."""
     under = combine([[roof.wall], houses], lambda u: None if None in u else True)
@@ -952,10 +972,10 @@ def _risers(mesh: MeshData, roof: RoofEdge, houses, low: float, level: float, ou
 
 def _together(mesh: MeshData, made, houses, edges, cut: bool) -> None:
     """Join roofs that overlap. The first of two that share a face keeps it."""
-    solid = [None if roof.shaped else spaces_of(roof, houses) for roof, _ in made]
+    solid = [roof.solid if roof.shaped else spaces_of(roof, houses) for roof, _ in made]
     for i, (roof, own) in enumerate(made):
         roof.section = True
-        if not roof.shaped:
+        if solid[i] is not None:
             roof.others += [(space, j < i) for j, spaces in enumerate(solid)
                             if spaces and j != i for space in spaces]
         left = cut_away(own, roof.others) if roof.others and cut else own

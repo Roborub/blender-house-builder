@@ -9,7 +9,7 @@ import bpy
 from mathutils import Vector
 
 from .dimensions import format_length
-from .drawn import all_plans, find_building, plan_object, read_plan, shaped_plan
+from .drawn import all_plans, find_building, plan_object, read_plan, shapes_of
 from .guides import Mark, Span, parts, strongest
 from .overlay import draw_guides, draw_lines, is_imperial
 from .plan import segment_position
@@ -59,11 +59,11 @@ class FrontMode:
             matrix = source.matrix_world
             try:
                 old = read_plan(source)
-                plan = shaped_plan(find_building(source), old)
-                sheets = sheets_of(plan)
+                shapes = [(plan, sheet) for plan in shapes_of(find_building(source), old)
+                          for sheet in sheets_of(plan)]
             except ValueError:
                 continue
-            for sheet in sheets:
+            for plan, sheet in shapes:
                 for number, fitted in sheet.fronts.items():
                     feet = [(*p, fitted.base) for p in fitted.feet]
                     peak, end = (*fitted.peak, fitted.top), (*fitted.end, fitted.top)
@@ -91,7 +91,7 @@ class FrontMode:
             self.building = find_building(source).name
             self.take_front(kind, number, spot, foot)
             return
-        self.find_side(event, [])
+        self.find_side(event)
         if not self.part:
             return
         spot = self.part["spot"]
@@ -314,7 +314,7 @@ class FrontMode:
         """Remember how a gable was when it is dropped, for the next one."""
         edit = self.held["edit"] if self.held else None
         if edit and not self.message:
-            front = edit.plan.fronts[-1]
+            front = self.held["shape"].fronts[-1]
             self.width, self.pitch = front.width, front.pitch
 
     # Feedback
@@ -352,12 +352,8 @@ class FrontMode:
         """All gables with their corners, and the one under the mouse."""
         for source in all_plans():
             if source.visible_get():
-                building = find_building(source)
-                held = self.held and self.held["edit"] and building.name == self.building
                 try:
-                    plan = self.held["edit"].plan if held else shaped_plan(
-                        building, read_plan(source))
-                    sheets = sheets_of(plan)
+                    sheets = [s for plan in self.shapes_now(source) for s in sheets_of(plan)]
                 except ValueError:
                     continue
                 for sheet in sheets:
