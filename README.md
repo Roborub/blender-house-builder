@@ -26,13 +26,14 @@ Top view (numpad 7) works best.
 | --- | --- |
 | Click, or drag | Place a wall. The next one starts where it ended |
 | Type a length, then Enter | Exact size: `4.25`, or `5x4` for a room |
-| Ctrl + click | Remove a wall |
 | Ctrl + Z or Backspace | Undo the last wall |
-| Hold Shift | Turn off snapping |
+| Hold Ctrl | Ignore the guides |
+| Hold Shift | Turn off all snapping |
 | R / M | Switch between walls and rooms / show or hide measurements |
 | Esc or right-click | Stop the current wall, then finish |
 
-Walls snap to the grid, to 45 degree steps, and to other walls. Walls that touch or cross
+Walls snap to the grid, to 45 degree steps, and to other walls. They also snap to guides: in
+line with other corners, and at the halves, thirds and quarters of a wall. Walls that touch or cross
 are joined, so a wall across a room makes two rooms. The panel stays usable while you draw,
 so **Height** and **Width** can change from wall to wall.
 
@@ -69,6 +70,9 @@ scene's units, metric or imperial, and are never exported.
 Every closed loop of walls becomes a room in the list under **Rooms and Roof**. Click a room
 there, or use **Pick Room** and click it in the viewport, to highlight it. Double-click its
 name to rename it.
+
+**Remove Room** takes away the highlighted room with its walls, doors, windows, stairs and
+fireplaces. Walls that it shares with another room stay, so that one remains closed.
 
 The settings below the list are the floor, ceiling, roof (flat, hip or gable) and the trim at
 the floor, the middle of the wall and the ceiling. They change only the highlighted room, or
@@ -142,11 +146,17 @@ keeps it.
 | --- | --- |
 | Click a wall | Place it |
 | Click a door or window | Pick it up. Click again to put it down |
-| Ctrl + click a door or window | Remove it |
 | F | Turn it around, front to back |
-| Hold Shift | Turn off snapping to the grid and the middle of the wall |
+| Hold Ctrl | Ignore the guides |
+| Hold Shift | Turn off all snapping |
 | Ctrl + Z or Backspace | Undo the last one |
 | Esc or right-click | Finish |
+
+![A window at three quarters of the house front, and a door at a third of a room](docs/guides.png)
+
+The middle of a door or window snaps to guides at the halves, thirds and quarters of the wall.
+From inside, that is the wall of the room. From outside, it is the whole front of the house.
+Fireplaces and **Add Corner** use the same guides.
 
 The panel stays usable while you place, and the preview follows every change. A red
 outline means there is no room for a hole, and the header says why.
@@ -266,7 +276,7 @@ Meshes have two UV maps: `UVMap` for tiling textures, with the same scale everyw
 | `house_builder/polygons.py`, `meshdata.py` | Outlines and roof slopes, mesh container and UVs |
 | `house_builder/materials.py` | Kinds and colours of the materials |
 | `house_builder/wall_edit.py` | Moves walls and corners, with the doors and windows on them |
-| `house_builder/dimensions.py`, `snapping.py` | Measurement lines, and where the wall tool snaps |
+| `house_builder/dimensions.py`, `snapping.py`, `guides.py` | Measurement lines, where the wall tool snaps, and the parts of a wall |
 | `house_builder/drawn.py`, `opening_objects.py` | Keep the Blender objects in step with the plan |
 | `house_builder/storeys.py`, `stair_objects.py` | The floors of a building, and the stairs between them |
 | `house_builder/room_records.py` | The list of rooms with their settings |

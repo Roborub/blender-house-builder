@@ -213,8 +213,8 @@ def test_aiming_and_snapping():
     assert (wall, along, z) == (0, pytest.approx(3), None)
     assert aim(layout, (3, -5, 9), (0, 1, 0)) is None
     p = design(WINDOW, "PICTURE")
-    assert snap_centre(layout, p, 0, 5.95, 0.1, 0.2) == pytest.approx(6)
-    assert snap_centre(layout, p, 0, 0.1, 0.1, 0.2) > 0.9
+    assert snap_centre(layout, p, 0, 0, 5.95, 0.1, 0.2) == pytest.approx(6)
+    assert snap_centre(layout, p, 0, 0, 0.1, 0.1, 0.2) > 0.9
     placed = place(layout, [at(WINDOW, "PICTURE", 6, 0)])
     assert pick(layout, placed, 0, 6.3, 1.5) == 0 and pick(layout, placed, 0, 6.3, 0.2) is None
 

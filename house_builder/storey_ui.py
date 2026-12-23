@@ -28,7 +28,7 @@ def go_to(context, storey) -> None:
     context.view_layer.objects.active = source
 
 
-class _StoreyOperator:
+class StoreyOperator:
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
@@ -47,7 +47,7 @@ class _StoreyOperator:
         return {"FINISHED"}
 
 
-class HOUSE_OT_add_storey(_StoreyOperator, bpy.types.Operator):
+class HOUSE_OT_add_storey(StoreyOperator, bpy.types.Operator):
     bl_idname = "house_builder.add_storey"
     bl_label = "Add Floor"
     bl_description = (
@@ -59,7 +59,7 @@ class HOUSE_OT_add_storey(_StoreyOperator, bpy.types.Operator):
         go_to(context, add_storey(building))
 
 
-class HOUSE_OT_remove_storey(_StoreyOperator, bpy.types.Operator):
+class HOUSE_OT_remove_storey(StoreyOperator, bpy.types.Operator):
     bl_idname = "house_builder.remove_storey"
     bl_label = "Remove Floor"
     bl_description = "Remove this floor with everything on it. The floors above come down"
@@ -76,7 +76,7 @@ class HOUSE_OT_remove_storey(_StoreyOperator, bpy.types.Operator):
         go_to(context, storeys(first)[here])
 
 
-class HOUSE_OT_go_to_storey(_StoreyOperator, bpy.types.Operator):
+class HOUSE_OT_go_to_storey(StoreyOperator, bpy.types.Operator):
     bl_idname = "house_builder.go_to_storey"
     bl_label = "Go to Floor"
     bl_description = "Work on this floor. The floors above are hidden, unless Show Floors Above is on"

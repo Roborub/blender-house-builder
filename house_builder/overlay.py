@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import math
+
 import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 
-from .dimensions import plan_lines
+from .dimensions import GAP, plan_lines, text_lines
 from . import room_records
 from .drawn import all_plans, find_building, plan_object, read_plan
 from .plan import Layout
@@ -16,6 +18,8 @@ from .storeys import storeys
 
 COLOR = (1.0, 0.72, 0.2, 1.0)
 ROOM_COLOR = (0.25, 0.65, 1.0)
+GUIDE_ON = (0.4, 1.0, 0.45, 1.0)
+GUIDE_OFF = (0.8, 0.8, 0.8, 0.6)
 LIFT = 0.01  # Above the floor, so the lines don't flicker.
 
 _handle = None
@@ -85,6 +89,45 @@ def is_imperial(context) -> bool:
 
 def lift(matrix, lines):
     return [matrix @ Vector((*p, LIFT)) for line in lines for p in line]
+
+
+def draw_guides(context, matrix, span, point, side=1) -> None:
+    """Mark the halves, thirds and quarters of a wall, and name the one that ``point`` is on.
+
+    From above, the name lies on a side of the wall: 0 is left, seen from the start of the span.
+    """
+    size = context.scene.house_builder_wall.text_size
+    d = ((span.b[0] - span.a[0]) / span.length, (span.b[1] - span.a[1]) / span.length)
+    n = (d[1], -d[0]) if side else (-d[1], d[0])
+    right = screen_right(matrix)
+    if d[0] * right[0] + d[1] * right[1] < 0:
+        d = (-d[0], -d[1])
+    up = (-d[1], d[0])
+    away = matrix.to_3x3().inverted_safe() @ (
+        context.region_data.view_rotation @ Vector((0, 0, 1)))
+    above = abs(away.normalized().z) > 0.7  # Seen from above, the text lies flat.
+
+    def line(p, *ends):
+        return [matrix @ Vector((p[0] + n[0] * out, p[1] + n[1] * out, z)) for out, z in ends]
+
+    top = span.height + LIFT
+    face = span.half + LIFT
+    for p, text in span.marks():
+        on = math.dist(p, point) < 1e-3
+        reach = face + (size if on else size / 3)
+        lines = line(p, (-reach, top), (reach, top), (-face, LIFT), (-face, top),
+                     (face, LIFT), (face, top))
+        if on:
+            for ends in text_lines(text, (0, 0), (1, 0), size):
+                for u, v in ends:
+                    x, y = p[0] + d[0] * u, p[1] + d[1] * u
+                    if above:  # Past the measurements, which are beside the wall.
+                        out = span.half + GAP + 1.7 * size
+                        lines.append(matrix @ Vector(
+                            (x + n[0] * out + up[0] * v, y + n[1] * out + up[1] * v, top)))
+                    else:
+                        lines.append(matrix @ Vector((x, y, top + 1.3 * size + v)))
+        draw_lines(lines, GUIDE_ON if on else GUIDE_OFF, 2.5 if on else 1, through=0.6)
 
 
 def _draw():

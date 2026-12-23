@@ -18,11 +18,12 @@ from .drawn import (
 from .exterior_params import PorchParams
 from .fixtures import chimney_boxes, fireplace_boxes, vent_mesh
 from .foundation import steps_mesh
+from .guides import face_length, face_span, nearest
 from .meshes import with_role
 from .opening_objects import objects_of as openings_of
 from .opening_objects import read as read_opening
 from .openings import place
-from .overlay import draw_lines
+from .overlay import draw_guides, draw_lines
 from .plan import Layout, segment_position
 from .porch import decks, entry_of, moved_edge, nearest_edge
 from .snapping import snap
@@ -99,6 +100,7 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
         self.start = None  # The first corner of a new porch.
         self.cursor = None
         self.spot = None  # Where it would go: point and angle, and height for vents.
+        self.span = self.mark = None  # A wall with guides, and the point on it.
         self.hovered = None  # The object under the mouse.
         self.edge = None  # The number of the porch edge under the mouse.
         self.held = None  # What was there before something was picked up.
@@ -124,7 +126,7 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
         if event.type in NAVIGATION:
             return {"PASS_THROUGH"}
         press = event.value == "PRESS"
-        if event.type in {"MOUSEMOVE", "LEFT_SHIFT", "RIGHT_SHIFT"}:
+        if event.type in {"MOUSEMOVE", "LEFT_CTRL", "RIGHT_CTRL", "LEFT_SHIFT", "RIGHT_SHIFT"}:
             self.aim(context, event)
         elif event.type == "LEFTMOUSE":
             self.aim(context, event)
@@ -164,6 +166,7 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
     # Aiming
 
     def aim(self, context, event):
+        self.span = None
         if self.held:
             self.drag(context, event)
             return
@@ -201,8 +204,10 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
         beside = self.on_floor(event, source.matrix_world, REACH_PIXELS)
         reach = min(math.dist(cursor, beside), 0.4) if beside else 0.1
         grid = 0.0 if event.shift else context.scene.house_builder_wall.grid
-        return snap(read_plan(source), cursor, None, 0.0 if event.shift else reach, grid,
-                    False).point
+        found = snap(read_plan(source), cursor, None, 0.0 if event.shift else reach, grid,
+                     False, guides=not (event.shift or event.ctrl))
+        self.span, self.mark = found.span, found.point
+        return found.point
 
     def aim_porch(self, context, event):
         building = self.storey() if self.start else self.pick_storey(event)
@@ -265,11 +270,17 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
         self.building = building.name
         half = params.width / 2
         length = layout.plan.length(layout.plan.walls[wall])
+        if not (event.shift or event.ctrl):
+            guide = nearest(*face_length(layout, wall, side), along, 0.12)
+            along = along if guide is None else guide
         if length > params.width:
             along = min(max(along, half), length - half)
         a = layout.plan.ends(layout.plan.walls[wall])[0]
         d = layout.direction((wall, 0))
         n = (-d[1], d[0]) if side == 0 else (d[1], -d[0])
+        if not (event.shift or event.ctrl):
+            self.span = face_span(layout, wall, side)
+            self.mark = (a[0] + d[0] * along, a[1] + d[1] * along)
         out = layout.plan.walls[wall].thickness / 2
         self.spot = ((a[0] + d[0] * along + n[0] * out, a[1] + d[1] * along + n[1] * out),
                      objects.turn_to(n))
@@ -477,7 +488,7 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
         self.rebuild(building)
 
     def put_back(self):
-        self.held = self.start = self.pressed = self.outline = self.spot = None
+        self.held = self.start = self.pressed = self.outline = self.spot = self.span = None
         self.message = ""
 
     outline = None
@@ -535,6 +546,7 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
                     else "Click what should go")
         stop = "Put back" if self.held or self.start else "Finish"
         self.set_keys(context, [("MOUSE_LMB", "Drop" if self.held else hint),
+                                ("EVENT_CTRL", "Ignore guides"),
                                 ("EVENT_SHIFT", "No snapping"), ("EVENT_ESC", stop)])
         if self.start and self.cursor:
             size = [abs(a - b) for a, b in zip(self.start, self.cursor)]
@@ -550,6 +562,8 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
             if building is None:
                 return
             matrix = plan_object(building).matrix_world
+            if self.span:
+                draw_guides(bpy.context, matrix, self.span, self.mark)
             if self.held:
                 obj = self.object_of(self.hovered)
                 kind, settings = obj[objects.KIND_KEY], objects.group_of(obj, obj[objects.KIND_KEY])

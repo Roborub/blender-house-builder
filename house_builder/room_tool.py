@@ -4,10 +4,17 @@
 
 import bpy
 
-from . import room_records
-from .drawn import all_plans, find_building, keep_open
+from . import exterior_objects, room_records, stair_objects
+from .drawn import (
+    all_plans, clear_away, find_building, keep_open, plan_object, read_plan, rebuild,
+)
+from .meshes import remove
 from .overlay import draw_room
+from .plan import Layout, contains
+from .storey_ui import StoreyOperator, go_to
+from .storeys import neighbours
 from .viewport_tool import NAVIGATION, ViewportTool, is_tool_running, running_tool
+from .wall_edit import walls_of_room
 
 
 class HOUSE_OT_pick_room(ViewportTool, bpy.types.Operator):
@@ -93,14 +100,71 @@ class HOUSE_OT_pick_room(ViewportTool, bpy.types.Operator):
                 draw_room(source, self.room(), 0.15)
 
 
-def draw_rooms(layout, context, settings):
+class HOUSE_OT_remove_room(StoreyOperator, bpy.types.Operator):
+    bl_idname = "house_builder.remove_room"
+    bl_label = "Remove Room"
+    bl_description = (
+        "Remove the selected room with its walls, doors, windows and stairs. Walls that it "
+        "shares with another room stay"
+    )
+
+    @classmethod
+    def poll(cls, context):
+        building = find_building(context.active_object)
+        if building is None:
+            return False
+        if room_records.active(plan_object(building).house_builder) is None:
+            cls.poll_message_set("Select a room in the list first")
+            return False
+        return True
+
+    def run(self, context, building):
+        source = plan_object(building)
+        settings = source.house_builder
+        rebuild(building)  # The points may have been edited by hand.
+        plan = read_plan(source)
+        layout = Layout(plan)
+        record = room_records.active(settings)
+        if record is None:
+            raise ValueError("Select a room in the list first")
+        name = record.name
+        matches = room_records.match(settings, layout)
+        room = next(r for r, (i, same) in zip(layout.rooms, matches)
+                    if same and i == settings.active_room)
+        walls = walls_of_room(layout, room)
+        if not walls:
+            raise ValueError(f"Other rooms use all the walls of {name}. Use Remove Wall to join "
+                             "it to one of them")
+        plan.remove_walls(walls)
+        inside = stair_objects.objects_of(building) + exterior_objects.objects_of(
+            building, "FIREPLACE")
+        for obj in inside:
+            if contains(room.centre, tuple(obj.location.xy)):
+                remove(obj)
+        settings.room_scope = "ALL"  # So that a second click can't remove another room.
+        rebuild(building, plan)
+        self.report({"INFO"}, f"Removed {name}")
+        if plan.walls:
+            go_to(context, building)
+            return
+        below = neighbours(building)[0]
+        if not clear_away(building):
+            go_to(context, building)
+        elif below:
+            go_to(context, below)
+
+
+def draw_rooms(layout, context, settings, can_remove=False):
     """The rooms of a storey in a panel. Returns the settings to show below: one room's or all."""
     if not settings.rooms:
         return settings
     layout.template_list("HOUSE_UL_rooms", "", settings, "rooms", settings, "active_room",
                          rows=min(6, max(3, len(settings.rooms))))
     picking = isinstance(running_tool(context), HOUSE_OT_pick_room)
-    layout.operator(HOUSE_OT_pick_room.bl_idname, icon="EYEDROPPER", depress=picking)
+    row = layout.row(align=True)
+    row.operator(HOUSE_OT_pick_room.bl_idname, icon="EYEDROPPER", depress=picking)
+    if can_remove:
+        row.operator(HOUSE_OT_remove_room.bl_idname, icon="TRASH")
     row = layout.row()
     row.use_property_split = False
     row.prop(settings, "room_scope", expand=True)
