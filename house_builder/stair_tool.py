@@ -168,7 +168,7 @@ class HOUSE_OT_place_stairs(ViewportTool, bpy.types.Operator):
         """The storey to put stairs on: the one that is worked on, or the one under the mouse."""
         if self.moving:
             return find_building(self.object_of(self.moving))
-        if self.home in bpy.data.collections:
+        if self.home and self.home in bpy.data.collections:
             return bpy.data.collections[self.home]
         for source in all_plans():
             if source.visible_get():

@@ -398,3 +398,17 @@ def test_layout_rooms_match_the_list(building):  # noqa: F811
     layer = parts(building)["Floor"].data.attributes["room"]
     assert sorted(d.value for d in layer.data) == [1, 2]
     assert len(Layout(read_plan(source)).rooms) == len(source.house_builder.rooms) == 2
+
+
+@pytest.mark.parametrize("tool,find", [
+    ("exterior_tool.HOUSE_OT_exterior", "pick_storey"), ("stair_tool.HOUSE_OT_place_stairs", "storey")])
+def test_tools_find_the_house_when_nothing_is_selected(building, tool, find):
+    """Blender's collections raise an error when they are asked for None."""
+    import importlib
+    from types import SimpleNamespace
+
+    module, name = tool.split(".")
+    cls = getattr(importlib.import_module(f"house_builder.{module}"), name)
+    stub = SimpleNamespace(home=None, moving=None, on_floor=lambda *_: (1.0, 1.0),
+                           walls=lambda source: [((0.0, 0.0), (4.0, 0.0))])
+    assert getattr(cls, find)(stub, None) == building

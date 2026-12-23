@@ -188,7 +188,7 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
 
     def pick_storey(self, event):
         """The storey that is worked on, or the closest one to the mouse."""
-        if self.home in bpy.data.collections:
+        if self.home and self.home in bpy.data.collections:
             return bpy.data.collections[self.home]
         best = None
         for source in all_plans():
