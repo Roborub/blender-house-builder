@@ -20,6 +20,7 @@ COLOR = (1.0, 0.72, 0.2, 1.0)
 ROOM_COLOR = (0.25, 0.65, 1.0)
 GUIDE_ON = (0.4, 1.0, 0.45, 1.0)
 GUIDE_OFF = (0.8, 0.8, 0.8, 0.6)
+ALIGNED = (1.0, 0.25, 0.85, 1.0)
 LIFT = 0.01  # Above the floor, so the lines don't flicker.
 
 _handle = None
@@ -91,6 +92,12 @@ def lift(matrix, lines):
     return [matrix @ Vector((*p, LIFT)) for line in lines for p in line]
 
 
+def _from_above(context, matrix) -> bool:
+    away = matrix.to_3x3().inverted_safe() @ (
+        context.region_data.view_rotation @ Vector((0, 0, 1)))
+    return abs(away.normalized().z) > 0.7
+
+
 def draw_guides(context, matrix, span, point, side=1) -> None:
     """Mark the halves, thirds and quarters of a wall, and name the one that ``point`` is on.
 
@@ -103,9 +110,7 @@ def draw_guides(context, matrix, span, point, side=1) -> None:
     if d[0] * right[0] + d[1] * right[1] < 0:
         d = (-d[0], -d[1])
     up = (-d[1], d[0])
-    away = matrix.to_3x3().inverted_safe() @ (
-        context.region_data.view_rotation @ Vector((0, 0, 1)))
-    above = abs(away.normalized().z) > 0.7  # Seen from above, the text lies flat.
+    above = _from_above(context, matrix)  # Then the text lies flat.
 
     def line(p, *ends):
         return [matrix @ Vector((p[0] + n[0] * out, p[1] + n[1] * out, z)) for out, z in ends]
@@ -128,6 +133,38 @@ def draw_guides(context, matrix, span, point, side=1) -> None:
                     else:
                         lines.append(matrix @ Vector((x, y, top + 1.3 * size + v)))
         draw_lines(lines, GUIDE_ON if on else GUIDE_OFF, 2.5 if on else 1, through=0.6)
+
+
+def draw_alignment(context, matrix, layout, placed, marks) -> None:
+    """Show which doors and windows one lines up with, and which gaps are equal."""
+    a, d = layout.start((placed.wall, 0)), layout.direction((placed.wall, 0))
+    wall = layout.plan.walls[placed.wall]
+    tick = context.scene.house_builder_wall.text_size / 2
+    middle = (placed.z0 + placed.z1) / 2
+    top = wall.height + LIFT
+    above = _from_above(context, matrix)
+    lines = []
+    for away in (wall.thickness / 2 + LIFT, -wall.thickness / 2 - LIFT):
+        def at(u, z, out=0.0):
+            shift = away + math.copysign(out, away)
+            return matrix @ Vector((a[0] + d[0] * u - d[1] * shift,
+                                    a[1] + d[1] * u + d[0] * shift, z))
+
+        for mark in marks:
+            if mark.line is not None:
+                low, high = min(placed.z0, mark.rise[0]), max(placed.z1, mark.rise[1])
+                lines += [at(mark.line, low), at(mark.line, high)]
+                for z in (*mark.rise, placed.z0, placed.z1):
+                    lines += [at(mark.line - tick, z), at(mark.line + tick, z)]
+                if above:  # The line is only a dot.
+                    lines += [at(mark.line, top), at(mark.line, top, 4 * tick)]
+            for start, end in mark.gaps:
+                z, out = (top, tick) if above else (middle, 0.0)
+                lines += [at(start, z, out), at(end, z, out)]
+                for u in (start, end):
+                    lines += ([at(u, z), at(u, z, 2 * tick)] if above
+                              else [at(u, z - tick), at(u, z + tick)])
+    draw_lines(lines, ALIGNED, 2.5, through=0.6)
 
 
 def _draw():

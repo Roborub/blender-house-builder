@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .guides import face_length, nearest
+from .guides import Mark, face_length, parts, strongest
 from .materials import FLOOR, PLASTER
 from .meshdata import MeshData
 from .opening_mesh import Region, sill_overhang
@@ -130,17 +130,19 @@ def _problem(layout: Layout, placed: Placed, others) -> str:
 
 
 def snap_centre(layout: Layout, params: OpeningParams, wall: int, side: int, along: float,
-                grid: float, reach: float) -> float:
+                grid: float, reach: float, marks: list[Mark] = ()) -> float:
     """Where an opening goes when the mouse is ``along`` metres down a side of a wall.
 
-    It stays clear of the wall's ends and is drawn to the guides, unless ``reach`` is zero.
+    It stays clear of the wall's ends. The guides, and ``marks``, pull from ``reach`` metres.
     """
     low, high = free_length(layout, wall)
     half = params.width / 2 + max(EDGE, Placed(params, wall, 0, 0).cover()[0])
     if low + half > high - half:
         return (low + high) / 2
-    guide = nearest(*face_length(layout, wall, side), along, reach)
-    if guide is not None and low + half - 1e-6 <= guide <= high - half + 1e-6:
+    marks = [m for m in [*parts(*face_length(layout, wall, side)), *marks]
+             if low + half - 1e-6 <= m.at <= high - half + 1e-6]
+    guide = strongest(marks, along, reach)
+    if guide is not None:
         return guide
     if grid > 0:
         along = low + round((along - low) / grid) * grid

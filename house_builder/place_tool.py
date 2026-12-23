@@ -8,16 +8,18 @@ import bpy
 from mathutils import Vector
 
 from . import opening_objects as objects
+from .alignment import across, line_up, space_out
 from .dimensions import GAP, format_length, measure_lines
 from .drawn import (
     all_plans, find_building, keep_open, plan_object, read_plan, rebuild,
 )
-from .guides import face_length, face_span
+from .guides import Mark, face_length, face_span
 from .opening_mesh import Region
 from .opening_params import DOOR, WINDOW
 from .openings import Opening, Placed, free_length, pick, place, snap_centre
-from .overlay import draw_guides, draw_lines, is_imperial, lift, screen_right
+from .overlay import draw_alignment, draw_guides, draw_lines, is_imperial, lift, screen_right
 from .plan import Layout
+from .storeys import level_of, storeys
 from .viewport_tool import DRAG_PIXELS, NAVIGATION, ViewportTool, is_tool_running
 
 GOOD = (0.45, 0.8, 1.0, 1.0)
@@ -86,6 +88,7 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
         self.spot = None
         self.side = 0  # Of the wall, under the mouse.
         self.guided = False
+        self.marks = []  # What a door or window on this wall can line up with.
         self.changed = False
         if self.use == "COPY":
             self.kind = selected[objects.KIND_KEY]
@@ -180,7 +183,9 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
         grid = 0.0 if event.shift else context.scene.house_builder_wall.grid
         self.guided = not (event.shift or event.ctrl)
         self.side = side
-        centre = snap_centre(layout, params, wall, side, along, grid, 0.12 * self.guided)
+        self.marks = self.find_marks(building, layout, wall, side, params) if self.guided else []
+        reach = self.pull(event, building, layout, wall, along, z) if self.guided else 0.0
+        centre = snap_centre(layout, params, wall, side, along, grid, reach, self.marks)
         sides = [s for s in (0, 1) if not layout.is_inside((wall, s))]
         front = sides[0] if len(sides) == 1 else side  # Outer walls face outdoors.
         placed = Placed(params, wall, centre, 1 - front if self.flipped else front)
@@ -205,6 +210,22 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
             objects.move(building, obj, opening)
         self.building, self.preview = building.name, obj.name
         self.show(building)
+
+    def find_marks(self, building, layout, wall, side, params) -> list[Mark]:
+        """What lines up with the other doors and windows of the house."""
+        present = [objects.read(o) for o in objects.objects_of(building) if o.name != self.preview]
+        marks = space_out(layout, wall, side, params.width, place(layout, present))
+        for storey in storeys(building):
+            openings = [objects.read(o) for o in objects.objects_of(storey)]
+            if storey == building or not openings:
+                continue
+            try:
+                other = Layout(read_plan(plan_object(storey)))
+            except ValueError:  # A wall that is too short.
+                continue
+            lift = level_of(storey) - level_of(building)
+            marks += line_up(params.width, across(layout, wall, other, openings, lift))
+        return marks
 
     def click(self, _event):
         building, obj = self.current()
@@ -379,6 +400,8 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
         ends = (face_length(layout, placed.wall, self.side) if on_guide
                 else free_length(layout, placed.wall))
         self.draw_distances(context, source.matrix_world, layout, placed, color, ends)
+        caught = [m for m in self.marks if abs(m.at - placed.centre) < 1e-3]
+        draw_alignment(context, source.matrix_world, layout, placed, caught)
 
     @staticmethod
     def draw_outline(matrix, layout, placed, color):

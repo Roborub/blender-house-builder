@@ -171,7 +171,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
             settings = context.scene.house_builder_wall
             grid = 0.0 if event.shift else settings.grid
             self.guided = not (event.shift or event.ctrl)
-            reach = 0.12 * self.guided
+            reach = self.pull(event, building, layout, wall, self.grab[0], z) if self.guided else 0.0
             self.spot = snap_split(self.plan, self.wall, along, reach, grid)
             if self.spot is None:
                 self.message = "This wall is too short for a corner"

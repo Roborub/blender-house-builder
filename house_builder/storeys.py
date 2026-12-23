@@ -44,6 +44,11 @@ def storeys(building) -> list[bpy.types.Collection]:
     return [first, *sorted(upper, key=number)]
 
 
+def level_of(storey) -> float:
+    """How high a storey's floor is above the ground floor."""
+    return plan_object(storey).location.z if number(storey) else 0.0
+
+
 def neighbours(storey):
     """The storeys below and above, or None."""
     stack = storeys(storey)
