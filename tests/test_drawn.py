@@ -173,6 +173,8 @@ def test_export_round_trip(building, tmp_path, engine):
     if engine == "UNREAL":
         hulls = [f"UCX_Building_Walls_{i:02d}" for i in range(4)]
         hulls += ["UCX_Building_Floor_04", "UCX_Building_Foundation_05"]
+    if engine == "UNITY":
+        hulls = ["Building_Collision"]
     assert meshes == sorted(PARTS + hulls)
     bpy.context.view_layer.update()
     walls = bpy.data.objects["Building_ExteriorWalls"]

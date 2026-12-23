@@ -240,9 +240,23 @@ ground at zero:
 
 | Engine | File | Collision |
 | --- | --- | --- |
-| Unity | FBX | `_Collision_` meshes: add a convex Mesh Collider to each and turn off its renderer |
+| Unity | FBX | One mesh, `Building_Collision`: add a Mesh Collider, leave Convex off, and turn off its renderer |
 | Unreal | FBX | `UCX_` meshes, picked up on import |
 | glTF | GLB, for Godot and others | `_Collision_` meshes |
+
+In Unity, all doors and windows are in the group `Building_DoorsAndWindows`. With **Separate
+Rooms**, every room is a group too, so one switch hides it.
+
+**Add Unity Import Script** does the rest of the setup. Export into your Unity project's Assets
+folder and press it once. From then on, every house that Unity imports from the add-on gets:
+
+- the Mesh Collider, without a visible collision mesh
+- static flags on everything except door leaves
+- your own materials, wherever they have the same names. After the first house, press **Extract
+  Materials** in Unity's import settings to get them as files. The next houses then use those
+
+Delete `Editor/HouseBuilderImporter.cs` to go back. A house that has to move as a whole can't be
+static, so untick Static on it.
 
 **Separate Rooms** gives the walls, floor, ceiling and trim of every room objects of their own,
 named after the room, such as `Building_Kitchen_Walls`. A game can then hide rooms that are out
@@ -254,8 +268,10 @@ Stairs and steps have a ramp for each flight, and pillars are blocks. The founda
 fireplaces and chimneys have collision too. The doors, roof, ceiling and vents have none. Each door is its own mesh with its origin on the
 hinge, so a game can swing it open.
 
-Meshes have two UV maps: `UVMap` for tiling textures, with the same scale everywhere, and
-`Lightmap` without overlaps.
+Meshes are unwrapped on their own, with two UV maps. `UVMap` is a box projection for tiling
+textures: every face is projected straight on, at the same scale, so slopes and curves don't
+stretch. **Texture Size** is the size of one repeat. `Lightmap` has no overlaps. Unity uses it for
+baked light, so **Generate Lightmap UVs** can stay off.
 
 ## Development
 

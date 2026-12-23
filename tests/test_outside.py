@@ -300,6 +300,59 @@ def test_rooms_as_separate_objects(building, tmp_path, engine):  # noqa: F811
                 assert name[4:].rsplit("_", 1)[0] in found, name
 
 
+def test_unity_gets_groups_and_one_collision(building, tmp_path):  # noqa: F811
+    source = two_rooms(building)
+    furnish(building)
+    door = add(building, DOOR, "SIX_PANEL", (4, 1), (1, 0))
+    door.house_builder_door.open_angle = 30
+    window = add(building, WINDOW, "PICTURE", (4, 3), (1, 0))
+    upper = add_storey(building)
+    high = add(upper, WINDOW, "PICTURE", (4, 3), (1, 0))
+    rooms = source.house_builder.rooms
+    rooms[0].name, rooms[1].name = "Kitchen", "Bathroom"
+    bpy.context.view_layer.update()
+    hulls = [o for s in (building, upper) for o in with_role(s, "COLLISION")]
+    faces = sum(len(p.vertices) - 2 for o in hulls for p in o.data.polygons)
+    low, tall = ([pick(world_box(o)[i] for o in hulls) for i in axes]
+                 for pick, axes in ((min, (0, 1, 2)), (max, (3, 4, 5))))
+    shift = (*source.matrix_world.translation.xy, -0.45) * 2
+    boxes = {o.name: [v - s for v, s in zip(world_box(o), shift)]
+             for o in (door, window, high, *door.children)}
+    before = sorted((o.name, o.parent and o.parent.name, tuple(map(tuple, o.matrix_basis)))
+                    for o in bpy.data.objects)
+    counts = len(bpy.data.objects), len(bpy.data.meshes)
+
+    path = export_building(building, tmp_path, "UNITY", separate_rooms=True)
+    assert before == sorted((o.name, o.parent and o.parent.name, tuple(map(tuple, o.matrix_basis)))
+                            for o in bpy.data.objects)
+    assert counts == (len(bpy.data.objects), len(bpy.data.meshes))
+
+    found = load(path)
+    collision, = [o for name, o in found.items() if "Collision" in name]
+    assert collision.name == "Building_Collision" and collision.parent is None
+    assert sum(len(p.vertices) - 2 for p in collision.data.polygons) == faces
+    assert world_box(collision) == pytest.approx(
+        [v - s for v, s in zip([*low, *tall], shift)], abs=1e-3)
+    group = bpy.data.objects["Building_DoorsAndWindows"]
+    assert group.type == "EMPTY" and {o.name for o in group.children} == set(boxes)
+    for name, box in boxes.items():
+        assert world_box(found[name]) == pytest.approx(box, abs=1e-3), name
+    for room in ("Kitchen", "Bathroom"):
+        assert {o.name for o in bpy.data.objects[f"Building_{room}"].children} == {
+            f"Building_{room}_{part}" for part in ("Walls", "Floor", "Ceiling", "Trim")}
+    for obj in bpy.data.objects:  # Nothing arrives turned or scaled, except what stands turned.
+        assert tuple(obj.matrix_world.to_scale()) == pytest.approx((1, 1, 1), abs=1e-4), obj.name
+
+
+def test_unity_import_script(building, tmp_path):  # noqa: F811
+    bpy.context.scene.house_builder.directory = str(tmp_path)
+    assert bpy.ops.house_builder.save_unity_importer() == {"FINISHED"}
+    text = (tmp_path / "Editor" / "HouseBuilderImporter.cs").read_text()
+    # The script finds things by the names that the export gives them.
+    for name in (looks.PREFIX, "_Collision", "_DoorsAndWindows", "_Leaf"):
+        assert f'"{name}"' in text
+
+
 @pytest.mark.parametrize("engine", ["UNITY", "UNREAL", "GLTF"])
 def test_exported_materials_are_shared(building, tmp_path, engine):  # noqa: F811
     two_rooms(building)
