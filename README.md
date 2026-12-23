@@ -109,8 +109,8 @@ Rooms without a section keep the roof from **Rooms and Roof**, and so does a roo
 for less than half. While a floor has sections, a roof made with **Slope Roof** or **Front Gable** is
 put aside. It comes back when the last section is removed.
 
-To put a section over a porch, set the porch's **Roof** to **Roof Section**. Its posts then reach up to
-the section above it.
+A section that covers most of a porch takes the place of the porch's own roof, and the posts reach up
+to it. The porch gets its roof back when the section goes away.
 
 ### Shape the roof
 

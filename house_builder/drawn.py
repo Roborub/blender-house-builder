@@ -35,7 +35,7 @@ from .meshdata import MeshData
 from .openings import place
 from .parts import OBJECTS, ON_ROOF, divide, hull_object, merge
 from .plan import Apart, Fold, Front, Layout, Plan, Wall, contains
-from .porch import Site, porch_collision, porch_parts
+from .porch import Site, is_under_section, porch_collision, porch_parts
 from .properties import write_params
 from .sections import level_of
 from .shape import all_sheets, has_shape, inner_point, with_own_roof, without_shape
@@ -573,6 +573,7 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False,
     source[ROOF_FAILED] = bool(problems)
     for obj, outline, chosen in porches:
         made = porch_parts(outline, chosen, site)
+        obj[fixtures.COVERED_KEY] = is_under_section(outline, chosen, site)
         fixtures.dress(obj, made.pop("Deck"), params.texture_size)
         merge(parts, made)
     parts = divide(parts)

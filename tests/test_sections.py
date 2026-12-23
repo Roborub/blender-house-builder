@@ -10,7 +10,7 @@ from house_builder.building import Around, build_parts, find_gables, footprint
 from house_builder.building_params import BuildingParams
 from house_builder.exterior_params import ExteriorParams, PorchParams
 from house_builder.plan import Layout, area
-from house_builder.porch import Site, porch_parts
+from house_builder.porch import Site, porch_collision, porch_parts
 from house_builder.sections import (
     SectionParams, angles_of, remains, section, section_at, turned,
 )
@@ -177,6 +177,23 @@ def test_cutting_piece_by_piece():
     holes = [[(1, 1), (2, 1), (2, 2), (1, 2)], [(1.5, 1.5), (3, 1.5), (3, 3), (1.5, 3)]]
     assert sum(area(p) for p in remains(square, holes)) == pytest.approx(16 - 1 - 2.25 + 0.25)
     assert remains(square, [[(-1, -1), (5, -1), (5, 5), (-1, 5)]]) == []
+
+
+@pytest.mark.parametrize("own", ["SHED", "HIP", "GABLE", "FLAT"])
+def test_a_section_takes_the_place_of_a_porch_roof(own):
+    outline = [(4, -3), (9, -3), (9, 0), (4, 0)]
+    house = footprint(Layout(draw(HOUSE)))
+    alone = porch_parts(outline, PorchParams(roof=own), Site(house=house))
+    assert alone["Roof"].faces
+    beside = [([(8, -3), (14, -3), (14, 0), (8, 0)], 3.1)]
+    kept = porch_parts(outline, PorchParams(roof=own), Site(house=house, sections=beside))
+    assert len(kept["Roof"].faces) == len(alone["Roof"].faces)
+    over = [([(3.8, -2.8), (9, -2.8), (9, 2), (3.8, 2)], 3.1)]
+    site = Site(house=house, sections=over)
+    parts = porch_parts(outline, PorchParams(roof=own), site)
+    assert not parts["Roof"].faces and top(parts["Railings"]) == pytest.approx(3.1)
+    posts = [h for h in porch_collision(outline, PorchParams(roof=own), site) if top(h) > 2]
+    assert posts and {round(top(h), 3) for h in posts} == {3.1}
 
 
 def test_porch_posts_reach_a_section():
