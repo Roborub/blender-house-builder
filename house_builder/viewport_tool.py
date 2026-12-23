@@ -4,8 +4,9 @@ import math
 
 import bpy
 from bpy_extras import view3d_utils
+from mathutils import Vector
 
-from .drawn import all_plans, find_building, read_plan, rebuild
+from .drawn import all_plans, find_building, plan_object, read_plan, rebuild
 from .openings import aim
 from .plan import Layout, nearest_wall, segment_position
 
@@ -16,6 +17,8 @@ NAVIGATION = {
     *(f"NUMPAD_{i}" for i in range(10)), "NUMPAD_PERIOD",
 }
 REACH_PIXELS = 14
+LEAST_PULL = 0.12  # In metres, so the grid can't keep it from a guide.
+PULL_PIXELS = 12  # How close the mouse gets to a guide before it catches.
 DRAG_PIXELS = 12  # Moving further than this with the button held is a drag.
 DIGITS = {
     **{name: str(i) for i, name in enumerate(
@@ -155,6 +158,21 @@ class ViewportTool:
         d = layout.direction((index, 0))
         left = (point.x - a[0]) * -d[1] + (point.y - a[1]) * d[0]
         return t, index, segment_position(tuple(point), a, b)[0], None, 0 if left > 0 else 1
+
+    def pull(self, event, building, layout, wall, along, z):
+        """How far the guides on a wall reach, in metres, so that it feels the same at any zoom."""
+        region = next(r for r in self.area.regions if r.type == "WINDOW")
+        view = self.area.spaces.active.region_3d
+        matrix = plan_object(building).matrix_world
+        a, d = layout.start((wall, 0)), layout.direction((wall, 0))
+        z = layout.plan.walls[wall].height if z is None else z
+        here, there = (
+            view3d_utils.location_3d_to_region_2d(
+                region, view, matrix @ Vector((a[0] + d[0] * u, a[1] + d[1] * u, z)))
+            for u in (along, along + 0.1))
+        if here is None or there is None:
+            return LEAST_PULL
+        return max(LEAST_PULL, 0.1 * PULL_PIXELS / max((there - here).length, 0.01))
 
     def set_keys(self, context, keys):
         """Explain the keys in the status bar."""

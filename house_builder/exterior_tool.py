@@ -261,7 +261,7 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
             self.spot = None
             self.message = "Point at the inside of a wall"
             return
-        building, layout, wall, along, _, side = found
+        building, layout, wall, along, z, side = found
         if not layout.is_inside((wall, side)):
             side = 1 - side
         if not layout.is_inside((wall, side)):
@@ -271,7 +271,8 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
         half = params.width / 2
         length = layout.plan.length(layout.plan.walls[wall])
         if not (event.shift or event.ctrl):
-            guide = nearest(*face_length(layout, wall, side), along, 0.12)
+            guide = nearest(*face_length(layout, wall, side), along,
+                            self.pull(event, building, layout, wall, along, z))
             along = along if guide is None else guide
         if length > params.width:
             along = min(max(along, half), length - half)

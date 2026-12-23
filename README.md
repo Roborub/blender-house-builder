@@ -159,6 +159,16 @@ The middle of a door or window snaps to guides at the halves, thirds and quarter
 From inside, that is the wall of the room. From outside, it is the whole front of the house.
 Fireplaces and **Add Corner** use the same guides.
 
+![A window that snapped over the one on the ground floor, and one with equal gaps](docs/alignment.png)
+
+Pink lines show what a door or window lines up with:
+
+- the middle or an edge of a door or window on another floor, on the same side of the house
+- halfway between its neighbours, or between a neighbour and the end of the wall
+- the same gap as the one between the two next to it
+
+Guides catch when the mouse is about 12 pixels away, so they also pull when you are zoomed out.
+
 The panel stays usable while you place, and the preview follows every change. A red
 outline means there is no room for a hole, and the header says why.
 
@@ -293,7 +303,7 @@ baked light, so **Generate Lightmap UVs** can stay off.
 | `house_builder/polygons.py`, `meshdata.py` | Outlines and roof slopes, mesh container and UVs |
 | `house_builder/materials.py` | Kinds and colours of the materials |
 | `house_builder/wall_edit.py` | Moves walls and corners, with the doors and windows on them |
-| `house_builder/dimensions.py`, `snapping.py`, `guides.py` | Measurement lines, where the wall tool snaps, and the parts of a wall |
+| `house_builder/dimensions.py`, `snapping.py`, `guides.py`, `alignment.py` | Measurement lines, where the wall tool snaps, the parts of a wall, and lining up doors and windows |
 | `house_builder/drawn.py`, `opening_objects.py` | Keep the Blender objects in step with the plan |
 | `house_builder/storeys.py`, `stair_objects.py` | The floors of a building, and the stairs between them |
 | `house_builder/room_records.py` | The list of rooms with their settings |
