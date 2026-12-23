@@ -92,3 +92,47 @@ def test_other_panels_have_no_materials(addon):  # noqa: F811
         opening_ui.draw_settings(
             Layout(seen), getattr(bpy.context.scene, f"house_builder_{name}"), False)
     assert seen and not [n for _, n in seen if n.endswith("material")]
+
+
+def test_roof_sections(addon):  # noqa: F811
+    from house_builder import material_ui, section_ui
+    from house_builder.drawn import new_building, plan_object, read_plan, rebuild
+    from house_builder.meshes import with_role
+    from house_builder.sections import SectionParams, section
+
+    assert drawn(section_ui.HOUSE_PT_sections) == []
+    building = new_building(Matrix())
+    plan = draw(SQUARE)
+    looks = SectionParams(roof="SHED", roof_pitch=20.0, turn=2)
+    plan.sections = [section([(0, 0), (4, 0), (4, 4), (0, 4)]),
+                     section([(1, -2), (3, -2), (3, 1), (1, 1)], looks)]
+    rebuild(building, plan)
+    source = plan_object(building)
+    bpy.context.view_layer.objects.active = source
+    settings = source.house_builder
+    assert [r.name for r in settings.roof_sections] == ["Roof_1", "Roof_2"]
+    stored = read_plan(source).sections
+    assert [s.points for s in stored] == [s.points for s in plan.sections]
+    assert stored[1].params == looks
+
+    def height():
+        roof = next(o for o in with_role(building, "PART") if o.name.endswith("_Roof"))
+        return max(v.co.z for v in roof.data.vertices)
+
+    settings.active_section = 1
+    assert {name for s, name in drawn(section_ui.HOUSE_PT_sections)
+            if s == settings.roof_sections[1]} == {
+                "roof", "turn", "roof_pitch", "height", "roof_overhang", "roof_thickness"}
+    assert (settings.roof_sections[1], "roof_material") in drawn(material_ui.HOUSE_PT_room_materials)
+    before = height()
+    settings.roof_sections[1].height = 3.0
+    assert height() > before + 1
+    settings.roof_sections[1].name = "Porch"
+    settings.active_section = 0
+    assert bpy.ops.house_builder.remove_section() == {"FINISHED"}
+    assert [r.name for r in settings.roof_sections] == ["Porch"]
+    assert settings.roof_sections[0].height == 3.0
+    settings.active_section = 0
+    assert bpy.ops.house_builder.remove_section() == {"FINISHED"}
+    assert not settings.roof_sections and height() < before
+    assert not bpy.ops.house_builder.remove_section.poll()

@@ -123,7 +123,8 @@ def draw_porch(layout, s, upstairs: bool) -> None:
         _column(layout, s, "roof")
         return
     sloped = ("roof_pitch",) if s.roof in {"SHED", "HIP", "GABLE"} else ()
-    _column(layout, s, "roof", "roof_height", *sloped, "roof_overhang")
+    size = () if s.roof == "SECTION" else ("roof_height", *sloped, "roof_overhang")
+    _column(layout, s, "roof", *size)
     _column(layout, s, "posts", "post_size", "post_spacing")
 
 

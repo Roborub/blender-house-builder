@@ -55,6 +55,7 @@ class Site:
     outer: str = WALL  # Material of the outside walls.
     exterior: ExteriorParams = PLAIN
     spaces: list = field(default_factory=list)  # Under the slopes in rooms. See attic.py.
+    sections: list = field(default_factory=list)  # Outlines of roof sections and their heights.
 
     def low(self, p: Point) -> float:
         return self.height_below(p) if self.height_below else self.ground
@@ -206,7 +207,7 @@ def porch_parts(outline: list[Point], params: PorchParams, site: Site) -> dict[s
                 add_supports(parts["Supports"], shape, reach, outside, walls, style, site.base,
                              site.low)
         roofed = params.roof != "NONE"
-        height = _roof_height(params, site)
+        height = _roof_height(params, site, deck)
         for post in posts(deck, params, site):
             _post(parts, post, params, height if roofed else None)
         if params.railing != "NONE":
@@ -216,7 +217,7 @@ def porch_parts(outline: list[Point], params: PorchParams, site: Site) -> dict[s
             _beams(parts["Railings"], deck, params, height)
             if params.roof == "PERGOLA":
                 _pergola(parts["Railings"], deck, params, height)
-            else:
+            elif params.roof != "SECTION":
                 _roof(parts["Roof"], deck, params, site, height)
     if site.spaces:
         parts["Roof"] = carve(parts["Roof"], site.spaces)
@@ -433,8 +434,12 @@ def add_fence(mesh: MeshData, p: Point, q: Point, kind: str, height: float) -> N
 # Roof
 
 
-def _roof_height(params: PorchParams, site: Site) -> float:
+def _roof_height(params: PorchParams, site: Site, deck: Deck) -> float:
     """Where the underside of the roof is."""
+    if params.roof == "SECTION":
+        middle = tuple(sum(p[k] for p in deck.points) / len(deck.points) for k in (0, 1))
+        return min((level for outline, level in site.sections if contains(outline, middle)),
+                   default=params.roof_height)
     if params.roof == "GABLE" and not site.above and site.roof.roof in {"HIP", "GABLE"}:
         return site.ceiling + 0.01  # Level with the main roof, so that they grow together.
     return params.roof_height
@@ -582,7 +587,7 @@ def porch_collision(outline, params: PorchParams, site: Site) -> list[MeshData]:
         if params.roof != "NONE":
             size = _post_size(params) * (2.0 if params.posts == "TAPERED" else 1.0)
             result += [prism(square(post.point, size, post.direction), 0.0,
-                             _roof_height(params, site)) for post in posts(deck, params, site)]
+                             _roof_height(params, site, deck)) for post in posts(deck, params, site)]
         if params.railing != "NONE":
             for p, q in bays(deck, params, site):
                 length = math.dist(p, q)

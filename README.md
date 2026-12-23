@@ -52,6 +52,7 @@ will do.
 | Set Wall Size | Click walls to give them the panel's height and width |
 | Slope Roof | Cut the roof like a mesh, and drag walls and cuts up or down. See [Shape the roof](#shape-the-roof) |
 | Front Gable | Put a gable in front of the roof. See [Front gables](#front-gables) |
+| Roof Section | Draw parts of the roof with their own shape, pitch and height. See [Roof sections](#roof-sections) |
 
 While moving, Esc puts everything back. Otherwise it finishes, and Ctrl + Z undoes the last
 change.
@@ -80,6 +81,36 @@ The settings below the list are the floor, ceiling, roof (flat, hip or gable) an
 the floor, the middle of the wall and the ceiling. They change only the highlighted room, or
 every room with **All Rooms**. Neighbouring rooms with the same roof settings share one roof.
 Set the roof to None for a terrace or a courtyard.
+
+### Roof sections
+
+![Three sections drawn over a ground floor, and the finished house with one of them turned into a gable](docs/roof-sections.png)
+
+**Roof Section** divides the roof the way walls divide the floor. Drag a rectangle over the plan, and
+that part gets a roof of its own. Sections can overlap each other and reach past the walls. Where they
+overlap the higher roof shows, and the valleys come by themselves.
+
+| Mouse or key | What it does |
+| --- | --- |
+| Drag | Draws a rectangle. It snaps to walls, other sections and the floor above |
+| L | Draws lines instead. Click the corners, then the first one again or Enter |
+| Click a roof | Chooses its section |
+| Drag a corner, a side or the middle | Resizes or moves the chosen section. With Ctrl only that corner moves |
+| Ctrl + drag | Draws a new section, even from a corner of the chosen one |
+| R | Turns the ridge, or the way a shed roof slopes |
+| Up, Down | Raises or lowers the section |
+| X | Removes it |
+
+The **Roof Sections** panel lists them, with shape, pitch, overhang, edge and **Raise** for the chosen
+one. A raised section stands on walls, which makes tiers. A lower section beside it leans on those
+walls. All of them leave out the floor above and lean on it.
+
+Rooms without a section keep the roof from **Rooms and Roof**, and so does a room that sections cover
+for less than half. While a floor has sections, a roof made with **Slope Roof** or **Front Gable** is
+put aside. It comes back when the last section is removed.
+
+To put a section over a porch, set the porch's **Roof** to **Roof Section**. Its posts then reach up to
+the section above it.
 
 ### Shape the roof
 

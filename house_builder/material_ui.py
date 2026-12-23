@@ -97,7 +97,7 @@ def names_for(kind: str, s, upstairs: bool = False) -> tuple[str, ...]:
         return "step_material", "side_material", "trim_material"
     if kind == "PORCH":
         base = () if upstairs else ("base_material",)
-        roof = () if s.roof in {"NONE", "PERGOLA"} else ("roof_material",)
+        roof = () if s.roof in {"NONE", "PERGOLA", "SECTION"} else ("roof_material",)
         posts = () if s.roof == "NONE" else ("post_material",)
         return "deck_material", *base, "trim_material", *roof, *posts
     if kind == "FIREPLACE":
@@ -167,6 +167,10 @@ class HOUSE_PT_room_materials(MaterialPanel, bpy.types.Panel):
         for name in names:
             mixed = settings is whole and room_records.differs(whole, name)
             draw_material(layout, settings, name, "Mixed" if mixed else "")
+        for section in whole.roof_sections if building else ():
+            column = layout.column(align=True)
+            column.label(text=section.name, icon="MOD_BUILD")
+            draw_material(column, section, "roof_material")
 
 
 class HOUSE_PT_outside_materials(MaterialPanel, bpy.types.Panel):

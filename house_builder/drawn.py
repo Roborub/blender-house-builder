@@ -16,10 +16,10 @@ import bpy
 
 from . import exterior_objects as fixtures
 from . import opening_objects as openings
-from . import room_records, stair_objects
+from . import room_records, section_records, stair_objects
 from .attic import spaces
 from .building import (
-    Around, base_level, build_collision, build_parts, find_gables, footprint,
+    Around, base_level, build_collision, building_heights, build_parts, find_gables, footprint,
     ground_level, outlines,
     roof_edges, vaulted_rooms, with_shape,
 )
@@ -37,6 +37,7 @@ from .parts import OBJECTS, ON_ROOF, divide, hull_object, merge
 from .plan import Apart, Fold, Front, Layout, Plan, Wall, contains
 from .porch import Site, porch_collision, porch_parts
 from .properties import write_params
+from .sections import level_of
 from .shape import all_sheets, has_shape, inner_point, with_own_roof, without_shape
 from .state import paused
 from .storeys import (  # noqa: F401
@@ -61,13 +62,19 @@ _shaped: dict[str, tuple] = {}  # What shaped_plan found last for each storey.
 _gables: dict[str, tuple] = {}  # What add_gables found last for each storey.
 _slopes: dict[str, tuple] = {}  # The same for slopes_above.
 _open: set[str] = set()  # Buildings without their top, while a tool is at work.
+_roofed: set[str] = set()  # Those with their roof, even if the storeys above are hidden.
 
 
-def keep_open(names) -> None:
-    """Leave the roof and ceiling off only these buildings until the next call."""
-    changed = _open.symmetric_difference(names)
+def keep_open(names, roofed=()) -> None:
+    """Leave the roof and ceiling off only these buildings until the next call.
+
+    Those in ``roofed`` show them, also where the storeys above are hidden.
+    """
+    changed = _open.symmetric_difference(names) | _roofed.symmetric_difference(roofed)
     _open.clear()
     _open.update(names)
+    _roofed.clear()
+    _roofed.update(roofed)
     for name in changed:
         collection = bpy.data.collections.get(name)
         if collection and plan_object(collection):
@@ -76,7 +83,8 @@ def keep_open(names) -> None:
 
 def _covers_hidden(collection) -> bool:
     shown = plan_object(ground(collection)).house_builder.show_roof
-    return collection.name in _open or not shown or is_cut_open(collection)
+    cut = is_cut_open(collection) and collection.name not in _roofed
+    return collection.name in _open or not shown or cut
 
 
 def show_covers(collection) -> None:
@@ -242,6 +250,7 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
         plan.top_at({(x, y): z for x, y, z in room["tops"]}, len(plan.apart))
     plan.fronts = [Front(tuple(f["spot"]), tuple(f["inward"]), f["width"], f["pitch"])
                    for f in json.loads(obj.get(FRONTS, "[]"))]
+    plan.sections = section_records.read(obj.house_builder)
     plan.curve_steps = obj.house_builder.curve_steps
     return plan
 
@@ -264,6 +273,7 @@ def write_plan(obj, plan: Plan) -> None:
         {"spot": room.spot, "tops": [(*plan.points[i], z) for i, z in room.tops.items()]}
         for room in plan.apart])
     obj[FRONTS] = json.dumps([asdict(front) for front in plan.fronts])
+    section_records.write(obj.house_builder, plan.sections)
     openings.number_walls(mesh)
     mesh.update()
 
@@ -463,6 +473,12 @@ def _look_down(collection, around: Around) -> None:
         else base.floor_thickness if base.floor else 0.0)
 
 
+def outlines_above(collection) -> list:
+    """Where the storey above stands, which no roof covers."""
+    above = neighbours(collection)[1]
+    return _outlines(above) if above else []
+
+
 def _outlines(collection, switch=None) -> list:
     source = plan_object(collection)
     settings = source.house_builder
@@ -497,6 +513,9 @@ def _site(collection, layout, params, styles, around, exterior) -> Site:
     if layout.sheets or any(s.vaulted for s in styles):
         site.spaces = spaces(
             layout, styles, roof_edges(layout, styles, around.above, shaped=False))
+    if plan_sections := layout.source.sections:
+        heights = building_heights(layout)
+        site.sections = [(list(s.points), level_of(s, layout, heights)) for s in plan_sections]
     if above:
         site.above = _footprint(above)
     if below:

@@ -34,6 +34,8 @@ class RoofEdge:
     pitches: list[float] = field(default_factory=list)  # In degrees. 90 is upright.
     failed: bool = False  # It is flat because its slopes don't meet.
     shaped: bool = False  # Shaped by hand. Its heights are in metres and have no common edge.
+    section: bool = False  # Of a storey with drawn roof sections. Those can overlap.
+    others: list = field(default_factory=list)  # What to cut away of it, see sections.py.
     drop: float = 0.0  # How much lower its underside is at the edge than at the wall.
 
     def piece(self, i: int):

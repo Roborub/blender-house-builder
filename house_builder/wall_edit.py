@@ -10,6 +10,7 @@ from .openings import Opening
 from .plan import MERGE_DISTANCE, Apart, Fold, Front, Layout, Loop, Plan, Point, Wall
 from .plan import crossing, lerp
 from .plan import nearest_wall, segment_position
+from .sections import carried
 
 PARALLEL = 1e-3  # Sine of the angle below which walls count as one straight line.
 FLAT = 0.2  # Below this, a wall can't slide along its neighbour without running far off.
@@ -36,6 +37,7 @@ class Edit:
             plan.add_wall(a, b, wall.height, wall.thickness, wall.slope)
         plan.apart = [Apart(room.spot) for room in self.plan.apart]
         plan.fronts = [self._carry_front(front) for front in self.plan.fronts]
+        plan.sections = [carried(s, self.plan, self.ends, self.moved) for s in self.plan.sections]
         radii = {}
         for point, radius in (self.plan.curves if self.curves is None else self.curves).items():
             for wall, ends in zip(self.plan.walls, self.ends):

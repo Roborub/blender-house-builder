@@ -54,6 +54,7 @@ PORCH_ROOFS = (
     ("GABLE", "Gable", "A pointed front"),
     ("FLAT", "Flat", "A flat slab"),
     ("PERGOLA", "Pergola", "Open beams"),
+    ("SECTION", "Roof Section", "Posts up to the roof section that is drawn above the porch"),
 )
 BALCONY_SUPPORTS = (
     ("NONE", "Free Standing", "Nothing underneath"),
