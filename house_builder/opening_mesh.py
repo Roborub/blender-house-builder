@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass, replace
 
 from .materials import DOOR as DOOR_LOOK
-from .materials import GLASS, METAL, TRIM
+from .materials import GLASS, METAL, SHUTTER, TRIM
 from .materials import WINDOW as WINDOW_LOOK
 from .meshdata import MeshData
 from .opening_params import DOOR, OpeningParams
@@ -314,6 +314,53 @@ def _panes(mesh, p: OpeningParams, region: Region, y: float, depth: float):
 
 def _frame_width(p: OpeningParams) -> float:
     return min(p.frame_width, p.width * 0.15, p.height * 0.15)
+
+
+def shutter_mesh(p: OpeningParams, thickness: float, behind: bool = False) -> MeshData:
+    """Open shutters beside a window, on its front or ``behind`` it."""
+    mesh = MeshData()
+    side = 1 if behind else -1
+    hole = Region.of(p)
+    gap = p.casing_width + 0.01
+    width, top = p.width / 2, hole.spring if p.shape == "ARCH" else hole.z1
+    frame = min(0.06, width * 0.2, top * 0.2)
+
+    def board(x0, x1, z0, z1, deep, first=0.0):
+        y0, y1 = sorted((side * (thickness / 2 + first), side * (thickness / 2 + deep)))
+        slab(mesh, [(x0, z0), (x1, z0), (x1, z1), (x0, z1)], y0, y1, SHUTTER, back=True)
+
+    for x0 in (hole.x0 - gap - width, hole.x1 + gap):
+        x1 = x0 + width
+        if p.shutters == "BOARDS":
+            count = max(2, round(width / 0.14))
+            for k in range(count):
+                u0, u1 = (x0 + width * (k + c) / count for c in (0, 1))
+                board(u0 + 0.002, u1 - 0.002, 0.0, top, 0.05)
+            for z in (top * 0.2, top * 0.8):
+                board(x0 + 0.02, x1 - 0.02, z - 0.04, z + 0.04, 0.07, 0.05)
+            continue
+        board(x0, x0 + frame, 0.0, top, 0.065)
+        board(x1 - frame, x1, 0.0, top, 0.065)
+        rails = [0.0, (top - frame) / 2, top - frame]
+        for z in rails:
+            board(x0 + frame, x1 - frame, z, z + frame, 0.065)
+        for low, high in zip(rails, rails[1:]):
+            low += frame
+            board(x0 + frame, x1 - frame, low, high, 0.045)
+            if p.shutters == "PANELS":
+                edge = min(0.04, (high - low) * 0.2, width * 0.15)
+                board(x0 + frame + edge, x1 - frame - edge, low + edge, high - edge, 0.055, 0.045)
+                continue
+            count = max(2, round((high - low) / 0.05))
+            for k in range(count):  # Each slat stands out at its lower edge.
+                z0, z1 = (low + (high - low) * (k + c) / count for c in (0.0, 0.95))
+                y0, y1 = (side * (thickness / 2 + d) for d in (0.046, 0.064))
+                a, b = x0 + frame, x1 - frame
+                mesh.face([(a, y1, z0), (b, y1, z0), (b, y0, z1), (a, y0, z1)],
+                          (0.0, side, 0.3), SHUTTER)
+                mesh.face([(a, y1, z0), (b, y1, z0), (b, y0, z0), (a, y0, z0)],
+                          (0.0, 0.0, -1.0), SHUTTER)
+    return mesh
 
 
 def window_mesh(p: OpeningParams, thickness: float) -> MeshData:

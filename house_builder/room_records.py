@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import replace
 
 from .building_params import ROOM_SETTINGS, BuildingParams
 from .plan import Layout, area, contains
+from .properties import assign, plain
 from .rooms import match_rooms
 from .state import paused
 
@@ -17,9 +19,7 @@ def outline(record) -> list[tuple[float, float]]:
 
 def read(record, params: BuildingParams) -> BuildingParams:
     """The building's settings with those of a room in their place."""
-    values = {name: getattr(record, name) for name in ROOM_SETTINGS}
-    return replace(params, **{k: round(v, 5) if isinstance(v, float) else v
-                              for k, v in values.items()})
+    return replace(params, **{name: plain(getattr(record, name)) for name in ROOM_SETTINGS})
 
 
 def match(settings, layout: Layout):
@@ -49,7 +49,7 @@ def write(settings, layout: Layout, matches) -> None:
             record = records.add()
             record.name = _free_name(records)
             for name in ROOM_SETTINGS:
-                setattr(record, name, getattr(values, name))
+                assign(record, name, getattr(values, name))
             record.shape = shape
         for i in reversed(range(count)):
             if i not in shapes:
@@ -61,6 +61,20 @@ def write(settings, layout: Layout, matches) -> None:
         settings.active_room = max(0, min(settings.active_room, len(records) - 1))
         if not records:
             settings.room_scope = "ALL"
+        for name in ROOM_SETTINGS if records else ():
+            # What All Rooms shows. Otherwise the first click there could change nothing.
+            common = _most_common(getattr(r, name) for r in records)
+            if getattr(settings, name) != common:
+                setattr(settings, name, common)
+
+
+def _most_common(values):
+    return Counter(values).most_common(1)[0][0]
+
+
+def differs(settings, name: str) -> bool:
+    """Whether rooms have different values for a setting."""
+    return len({getattr(r, name) for r in settings.rooms}) > 1
 
 
 def _free_name(records) -> str:

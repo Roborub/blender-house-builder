@@ -2,7 +2,7 @@
 
 A Blender add-on for drawing game-ready buildings. Draw walls in the viewport, and closed
 rooms get a floor, ceiling, roof and trim. Then pick doors and windows from a menu and click
-them into the walls.
+them into the walls. Add porches, siding, chimneys and more on the outside.
 
 ![Placing a window, the window designs, a building and one of its rooms](docs/openings.png)
 
@@ -84,8 +84,8 @@ extrude or delete. Press **Finish Editing** to rebuild. **Apply to Walls** gives
 height and width to the whole building, or only to the selected edges while editing.
 
 A building is one plan object with its walls, floor, ceiling, roof and trim as separate
-meshes, so a game can hide the roof. Rebuilding replaces those meshes. Restyle the shared
-`M_House_` materials instead of the meshes.
+meshes, so a game can hide the roof. Rebuilding replaces those meshes, so change the settings
+and materials instead of the meshes.
 
 There are no LODs yet.
 
@@ -167,9 +167,55 @@ Holes are not booleans. The walls are generated around them, mostly with four-si
 so nothing needs baking. Move or delete a window and the wall closes again. Doors and
 windows also follow walls that you move with **Edit Points**. Trim stops at each opening.
 
+## Add the exterior
+
+![Houses with porches, siding, chimneys, shutters, a balcony and roof vents](docs/exterior.png)
+
+The buttons in the **Exterior** panel add things one at a time:
+
+| Button | Does |
+| --- | --- |
+| Draw Porch | Click two corners. The floor is level with the house, and what is inside the house is left out. Porches that touch grow together, so two rectangles make an L. The first steps come along. On an upper floor it is a balcony |
+| Add Steps | Click the edge of a porch or an outside wall. They reach the ground, and the railing leaves a gap |
+| Fireplace | Click the inside of a wall. The chimney stands outside or goes up through the house, past the roof |
+| Roof Vent | Click the roof: a box, turbine, pipe or kitchen hood |
+| Move | Drag steps, vents and fireplaces, or the edge of a porch |
+| Remove | Click what should go |
+
+Select a porch, steps, vent or fireplace to change its settings. A porch can have a shed, hip,
+gable or flat roof or a pergola, four kinds of posts and six kinds of railing. All of it follows
+walls that you move with **Move Wall**.
+
+Below the buttons are the settings of the whole house:
+
+- **Foundation**: solid, piers or none, and its height. The floor stays where you drew it, and
+  the ground is below it.
+- **Steps at Doors**: outside doors without a porch get steps on their own.
+- **Siding**: lap, shiplap, board and batten or logs, built around the openings, with corner
+  boards.
+- **Eaves**: plain, rafter tails, brackets, cornice or dentils, and gutters with downspouts.
+- **Ridge Vent** and **Gable Vents**.
+
+Windows can have **Shutters**, in **Doors and Windows**.
+
+## Materials
+
+![Choosing a material for a room, the list of materials, and the settings of a porch](docs/materials.png)
+
+Everything of one kind shares one material: `Wall_1`, `Floor_1`, `Ceiling_1`, `ExteriorWall_1`,
+`Roof_1`, `Trim_1`, `Pillar_1` and so on. In the game engine each needs to be set up only once.
+
+Press **+** beside a material to add `Wall_2` and use it there, for one room or for all. Rename
+and recolour materials in the **Materials** panel. Your own Blender materials can be picked too.
+
+Walls, floors, ceilings, roofs and the other parts of a building have one material per object
+until you add more. Doors, windows, stairs and fireplaces have one for each thing they are
+made of, such as glass and frame.
+
 ## Export
 
-**Export Building** writes one file with all floors, centred on the plan's first point:
+**Export Building** writes one file with all floors, centred on the plan's first point, with the
+ground at zero:
 
 | Engine | File | Collision |
 | --- | --- | --- |
@@ -177,9 +223,14 @@ windows also follow walls that you move with **Edit Points**. Trim stops at each
 | Unreal | FBX | `UCX_` meshes, picked up on import |
 | glTF | GLB, for Godot and others | `_Collision_` meshes |
 
+**Separate Rooms** gives the walls, floor, ceiling and trim of every room objects of their own,
+named after the room, such as `Building_Kitchen_Walls`. A game can then hide rooms that are out
+of sight. It is still one file. The outside walls and the roof stay whole. A wall between two
+rooms is split into its two sides.
+
 Walls and floors have convex collision with gaps for the doors and stairs. Windows stay solid.
-Stairs have a ramp for each flight, and pillars are blocks. The doors, railings, roof and
-ceiling have no collision. Each door is its own mesh with its origin on the
+Stairs and steps have a ramp for each flight, and pillars are blocks. The foundation, porches,
+fireplaces and chimneys have collision too. The doors, roof, ceiling and vents have none. Each door is its own mesh with its origin on the
 hinge, so a game can swing it open.
 
 Meshes have two UV maps: `UVMap` for tiling textures, with the same scale everywhere, and
@@ -198,21 +249,26 @@ Meshes have two UV maps: `UVMap` for tiling textures, with the same scale everyw
 | `house_builder/regions.py`, `rooms.py` | What covers what, and which room is which after a change |
 | `house_builder/stairs.py`, `stair_params.py` | Stairs with their railings and openings |
 | `house_builder/supports.py` | What carries overhangs |
+| `house_builder/exterior_params.py` | Every setting of the outside |
+| `house_builder/foundation.py`, `siding.py`, `eaves.py` | Foundation and steps, boards on the walls, and what hangs from the roof |
+| `house_builder/porch.py`, `fixtures.py` | Porches and balconies, and vents, fireplaces and chimneys |
+| `house_builder/parts.py`, `solids.py` | Which faces go into which object, and simple closed shapes |
 | `house_builder/polygons.py`, `meshdata.py` | Outlines and roof slopes, mesh container and UVs |
-| `house_builder/materials.py` | Names and colours of the materials |
+| `house_builder/materials.py` | Kinds and colours of the materials |
 | `house_builder/wall_edit.py` | Moves walls and corners, with the doors and windows on them |
 | `house_builder/dimensions.py`, `snapping.py` | Measurement lines, and where the wall tool snaps |
 | `house_builder/drawn.py`, `opening_objects.py` | Keep the Blender objects in step with the plan |
 | `house_builder/storeys.py`, `stair_objects.py` | The floors of a building, and the stairs between them |
 | `house_builder/room_records.py` | The list of rooms with their settings |
-| `house_builder/meshes.py` | Creates Blender meshes and materials |
+| `house_builder/exterior_objects.py`, `exterior_tool.py` | The objects outside the house, and the tool that places them |
+| `house_builder/meshes.py`, `looks.py` | Creates Blender meshes and materials |
 | `house_builder/viewport_tool.py` | What the interactive tools share |
 | `house_builder/draw_tool.py`, `edit_tool.py` | The tools that draw and change walls |
 | `house_builder/place_tool.py`, `room_tool.py`, `stair_tool.py` | The door and window tool, picking a room, and placing stairs |
 | `house_builder/icons.py` | Draws the pictures in the design menu |
-| `house_builder/building_ui.py`, `opening_ui.py`, `storey_ui.py`, `stair_ui.py` | Panels and buttons |
+| `house_builder/building_ui.py`, `opening_ui.py`, `storey_ui.py`, `stair_ui.py`, `exterior_ui.py`, `material_ui.py` | Panels and buttons |
 | `house_builder/overlay.py` | Draws the measurements in the viewport |
-| `house_builder/export.py` | Engine export presets |
+| `house_builder/export.py`, `room_split.py` | Engine export presets, and a file with separate rooms |
 
 The files up to `snapping.py` in this table work without Blender. The tests use Blender as
 a Python module, so Blender itself isn't needed:

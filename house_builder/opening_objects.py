@@ -11,11 +11,13 @@ import math
 import bmesh
 import bpy
 
+from .materials import choices
 from .meshes import ROLE_KEY, add_surface, new_mesh, remove, smooth, swap_mesh, with_role
-from .opening_mesh import door_frame_mesh, door_leaves, window_mesh
+from .opening_mesh import door_frame_mesh, door_leaves, shutter_mesh, window_mesh
 from .opening_params import DESIGNS, DOOR, SIZES, OpeningParams, design, settings_of
 from .openings import Opening
 from .plan import lerp
+from .properties import assign
 from .state import paused
 
 KIND_KEY = "house_builder_kind"
@@ -52,12 +54,14 @@ def write_settings(group, params: OpeningParams, name: str = "", skip=()) -> Non
             group.design = name
         for f in settings_of(params.kind):
             if f.name not in skip:
-                setattr(group, f.name, getattr(params, f.name))
+                assign(group, f.name, getattr(params, f.name))
 
 
 def apply_design(group, kind: str, placed: bool) -> None:
     """Set everything that the chosen design defines. In a wall, the hole stays the same."""
-    kept = (*SIZES, "hinge_right", "open_angle") if placed else ()
+    kept = [f.name for f in settings_of(kind) if f.metadata["material"]]
+    if placed:
+        kept += [*SIZES, "hinge_right", "open_angle"]
     write_settings(group, design(kind, group.design), skip=kept)
 
 
@@ -174,23 +178,29 @@ def sync(collection, source, layout, objects, placed, texture_size, draft) -> No
             obj[FLIP_KEY] = spot.front_side
         with paused():
             settings(obj).position = along
-        look = repr((spot.params, wall.thickness, texture_size, draft))
+        # Shutters are for the weather side, whichever way the window was put in.
+        behind = (layout.is_inside((spot.wall, spot.front_side))
+                  and not layout.is_inside((spot.wall, 1 - spot.front_side)))
+        look = repr((spot.params, wall.thickness, texture_size, draft, behind))
         if obj.get(LOOK_KEY) != look:
-            _dress(collection, obj, spot.params, wall.thickness, texture_size, not draft)
+            _dress(collection, obj, spot.params, wall.thickness, texture_size, not draft, behind)
             obj[LOOK_KEY] = look
     source[COUNT_KEY] = count
 
 
-def _dress(collection, obj, params, thickness, texture_size, uvs) -> None:
-    make = door_frame_mesh if params.kind == DOOR else window_mesh
-    swap_mesh(obj, _mesh(obj.name, make(params, thickness), texture_size, uvs))
+def _dress(collection, obj, params, thickness, texture_size, uvs, behind=False) -> None:
+    data = (door_frame_mesh if params.kind == DOOR else window_mesh)(params, thickness)
+    if params.shutters != "NONE":
+        shutters = shutter_mesh(params, thickness, behind)
+        data.take(shutters, [True] * len(shutters.faces))
+    swap_mesh(obj, _mesh(obj.name, data, params, texture_size, uvs))
     leaves = door_leaves(params, thickness) if params.kind == DOOR else []
     obj[LEAVES_KEY] = len(leaves)
     old = leaves_of(obj)
     for extra in old[len(leaves):]:
         remove(extra)
     for i, leaf in enumerate(leaves):
-        mesh = _mesh(f"{obj.name}_Leaf{i + 1}", leaf.mesh, texture_size, uvs)
+        mesh = _mesh(f"{obj.name}_Leaf{i + 1}", leaf.mesh, params, texture_size, uvs)
         if i < len(old):
             child = old[i]
             swap_mesh(child, mesh)
@@ -203,7 +213,8 @@ def _dress(collection, obj, params, thickness, texture_size, uvs) -> None:
         child.rotation_euler = (0.0, 0.0, leaf.turn)
 
 
-def _mesh(name, data, texture_size, uvs):
+def _mesh(name, data, params, texture_size, uvs):
+    data.paint(choices(params))
     mesh = new_mesh(name, data)
     add_surface(mesh, data, texture_size, uvs)
     smooth(mesh)

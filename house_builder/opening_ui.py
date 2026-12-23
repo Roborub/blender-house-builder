@@ -6,14 +6,15 @@ import bpy
 from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, FloatProperty, PointerProperty
 
-from . import icons, stair_objects
+from . import exterior_objects, icons, stair_objects
 from . import opening_objects as objects
 from .drawn import all_plans, find_building, plan_object, read_plan, rebuild
+from .material_ui import draw_material
 from .opening_params import DESIGNS, DOOR, DOOR_SHAPES, WINDOW, OpeningParams, settings_of
 from .openings import Opening
 from .place_tool import KINDS, HOUSE_OT_place_opening, template
 from .plan import lerp
-from .properties import blender_property
+from .properties import blender_property, plain
 from .state import is_paused
 from .viewport_tool import is_tool_running, running_tool
 
@@ -95,10 +96,8 @@ def _group(kind: str, name: str):
         return icons.design_items(kind)
 
     def read(self) -> OpeningParams:
-        values = {f.name: getattr(self, f.name) for f in settings_of(kind)}
         return OpeningParams(kind, **{
-            k: round(v, 5) if isinstance(v, float) else v for k, v in values.items()
-        })
+            f.name: plain(getattr(self, f.name)) for f in settings_of(kind)})
 
     properties = {
         f.name: blender_property(
@@ -115,7 +114,7 @@ def _group(kind: str, name: str):
         min=0.0, soft_max=20.0, unit="LENGTH", update=_position_changed,
     )
     return type(name, (bpy.types.PropertyGroup,),
-                {"__annotations__": properties, "read": read, "kind": kind})
+                {"__annotations__": properties, "read": read, "kind": kind, "params": OpeningParams})
 
 
 HouseDoorSettings = _group(DOOR, "HouseDoorSettings")
@@ -225,6 +224,12 @@ def draw_settings(layout, settings, placed: bool) -> None:
         for name in names:
             column.prop(s, name)
 
+    def materials(*names):
+        column = layout.column(align=True)
+        column.label(text="Materials")
+        for name in names:
+            draw_material(column, s, name)
+
     size = ["width", "height"]
     if s.kind == WINDOW:
         size.append("bottom")
@@ -241,6 +246,9 @@ def draw_settings(layout, settings, placed: bool) -> None:
         group("casing_width", "casing_depth", "frame_width", title="Surround")
         if s.shape != "ROUND":
             group("sill", *(("sill_depth", "sill_height") if s.sill else ()), title="Sill")
+        group("shutters")
+        shutters = () if s.shutters == "NONE" else ("shutter_material",)
+        materials("window_material", "glass_material", "trim_material", *shutters)
         return
     if s.face == "NONE":
         group("face", title="Door")
@@ -262,13 +270,17 @@ def draw_settings(layout, settings, placed: bool) -> None:
         group("handle", *(("hinge_right",) if s.leaves == 1 else ()), "open_angle",
               title="Handle and Hinges")
     group("casing_width", "casing_depth", "frame_width", title="Surround")
+    leaf = () if s.face == "NONE" else (
+        "door_material", *(("glass_material",) if s.glass_rows else ()), "metal_material")
+    materials(*leaf, "trim_material")
 
 
 # Doors and windows that are deleted with Blender's own Delete
 
 
 def _lost_some(building, source) -> bool:
-    return objects.lost_some(building, source) or stair_objects.lost_some(building, source)
+    return any(kind.lost_some(building, source)
+               for kind in (objects, stair_objects, exterior_objects))
 
 
 def close_holes():
@@ -285,6 +297,7 @@ def close_holes():
             except ValueError as error:
                 source[objects.COUNT_KEY] = len(objects.objects_of(building))
                 source[stair_objects.COUNT_KEY] = len(stair_objects.objects_of(building))
+                exterior_objects.note_count(building, source)
                 print(f"House Builder: {error}")
 
 

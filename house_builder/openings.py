@@ -297,7 +297,8 @@ def _beyond(z: float, corner: float, hole: Hole) -> bool:
     return z <= hole.levels[1] + 1e-6
 
 
-def reveal(mesh: MeshData, front, back, holes: list[Hole], low, high, along) -> None:
+def reveal(mesh: MeshData, front, back, holes: list[Hole], low, high, along,
+           material: str = PLASTER, floor_material: str = FLOOR) -> None:
     """The faces that line each hole, from one side of the wall to the other."""
     zs = _levels(holes, low, high)
     for hole in holes:
@@ -316,4 +317,4 @@ def reveal(mesh: MeshData, front, back, holes: list[Hole], low, high, along) -> 
             inwards = (-dz * along[0], -dz * along[1], du)
             floor = hole.door and max(a[1], b[1]) < hole.z0 + 1e-6
             mesh.face([front(*a), front(*b), back(*b), back(*a)], inwards,
-                      FLOOR if floor else PLASTER)
+                      floor_material if floor else material)

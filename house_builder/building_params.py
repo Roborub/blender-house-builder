@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .params import setting
+from .materials import CEILING, FLOOR, PILLAR, PLASTER, ROOF, TRIM, WALL
+from .params import material_setting, setting
 
 NONE = ("NONE", "None", "Leave it out")
 ROOFS = (
@@ -98,6 +99,13 @@ class BuildingParams:
     support_spacing: float = setting(
         2.5, "Spacing", "The most that supports are apart from each other", 0.3, 10.0
     )
+    wall_material: str = material_setting(PLASTER, "Walls")
+    floor_material: str = material_setting(FLOOR, "Floor")
+    ceiling_material: str = material_setting(CEILING, "Ceiling")
+    trim_material: str = material_setting(TRIM, "Trim")
+    roof_material: str = material_setting(ROOF, "Roof")
+    pillar_material: str = material_setting(PILLAR, "Supports")
+    outside_material: str = material_setting(WALL, "Outside Walls")
     texture_size: float = setting(
         2.0, "Texture Size", "Metres covered by one repeat of a tiling texture", 0.25, 10.0
     )
@@ -106,5 +114,6 @@ class BuildingParams:
 ROOM_SETTINGS = (
     "floor", "ceiling", "roof", "roof_pitch", "roof_overhang", "roof_thickness", "base_trim",
     "base_size", "middle_trim", "middle_size", "middle_height", "crown_trim", "crown_size",
-    "support", "support_size", "support_spacing",
+    "support", "support_size", "support_spacing", "wall_material", "floor_material",
+    "ceiling_material", "trim_material", "roof_material", "pillar_material",
 )

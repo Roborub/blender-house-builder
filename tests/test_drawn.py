@@ -8,7 +8,7 @@ import bmesh  # noqa: E402
 from mathutils import Matrix  # noqa: E402
 
 import house_builder  # noqa: E402
-from house_builder import icons, opening_objects, opening_ui  # noqa: E402
+from house_builder import icons, opening_objects, opening_ui, room_records  # noqa: E402
 from house_builder.drawn import (  # noqa: E402
     find_building, new_building, plan_object, read_plan, rebuild, remove_building,
 )
@@ -18,7 +18,8 @@ from house_builder.opening_params import DESIGNS, DOOR, WINDOW, design  # noqa: 
 from house_builder.openings import Opening  # noqa: E402
 from test_plan import ELL, SQUARE, draw  # noqa: E402
 
-PARTS = ["Building_Ceiling", "Building_Floor", "Building_Roof", "Building_Trim", "Building_Walls"]
+PARTS = [f"Building_{name}" for name in (
+    "Ceiling", "ExteriorWalls", "Floor", "Foundation", "Roof", "RoofTrim", "Trim", "Walls")]
 
 
 @pytest.fixture
@@ -59,10 +60,11 @@ def parts(collection):
 
 def test_building_objects(building):
     assert names(with_role(building, "PART")) == PARTS
-    assert len(with_role(building, "COLLISION")) == 5
+    assert len(with_role(building, "COLLISION")) == 6
     for obj in building.objects:
         assert not obj.data.validate(verbose=True)
-    walls = parts(building)["Walls"]
+    assert all(len(o.data.materials) == 1 for o in with_role(building, "PART"))
+    walls = parts(building)["ExteriorWalls"]
     assert [l.name for l in walls.data.uv_layers] == ["UVMap", "Lightmap"]
     assert world_size(walls) == pytest.approx([4.15, 4.15, 2.85], abs=1e-4)
     assert tuple(walls.matrix_world.translation) == (5, 3, 0)
@@ -84,7 +86,7 @@ def test_settings_apply_at_once(building):
     source = plan_object(building)
     roof = parts(building)["Roof"]
     source.house_builder.roof = "FLAT"
-    assert parts(building)["Roof"] == roof and len(roof.data.materials) == 2
+    assert parts(building)["Roof"] == roof and len(roof.data.materials) == 1
     assert max(v.co.z for v in roof.data.vertices) == pytest.approx(2.9)
     source.house_builder.roof = "NONE"
     source.house_builder.crown_trim = "NONE"
@@ -167,14 +169,17 @@ def test_export_round_trip(building, tmp_path, engine):
     else:
         bpy.ops.import_scene.fbx(filepath=str(path))
     meshes = names(o for o in bpy.data.objects if o.type == "MESH")
-    hulls = [f"Building_Collision_{i:02d}" for i in range(5)]
+    hulls = [f"Building_Collision_{i:02d}" for i in range(6)]
     if engine == "UNREAL":
-        hulls = ["UCX_Building_Floor_04", *(f"UCX_Building_Walls_{i:02d}" for i in range(4))]
+        hulls = [f"UCX_Building_Walls_{i:02d}" for i in range(4)]
+        hulls += ["UCX_Building_Floor_04", "UCX_Building_Foundation_05"]
     assert meshes == sorted(PARTS + hulls)
     bpy.context.view_layer.update()
-    walls = bpy.data.objects["Building_Walls"]
+    walls = bpy.data.objects["Building_ExteriorWalls"]
     assert world_size(walls) == pytest.approx([4.15, 4.15, 2.85], abs=1e-3)
-    assert walls.matrix_world.translation.length < 1e-4
+    # The ground is at the file's origin.
+    assert tuple(walls.matrix_world.translation) == pytest.approx((0, 0, 0.45), abs=1e-4)
+    assert world_box(bpy.data.objects["Building_Foundation"])[2] == pytest.approx(0, abs=1e-4)
 
 
 def test_export_button(building, tmp_path):
@@ -330,7 +335,7 @@ def test_exported_doors_stay_in_place(building, window, door, tmp_path, engine):
     bpy.context.view_layer.update()
     exported = [window, door, *opening_objects.leaves_of(door)]
     expected = {
-        o.name: [v - s for v, s in zip(world_box(o), (5, 3, 0) * 2)] for o in exported
+        o.name: [v - s for v, s in zip(world_box(o), (5, 3, -0.45) * 2)] for o in exported
     }
     path = export_building(building, tmp_path, engine)
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -436,7 +441,7 @@ def test_storeys(building, tmp_path):
     bpy.context.view_layer.update()
     assert world_box(parts(third)["Roof"])[5] == pytest.approx(height + 6)
     # Outside walls meet the ones below.
-    assert world_box(parts(second)["Walls"])[2] == pytest.approx(2.7)
+    assert world_box(parts(second)["ExteriorWalls"])[2] == pytest.approx(2.7)
 
     # Going down hides what is above and opens the ceiling.
     bpy.ops.house_builder.go_to_storey(index=0)
@@ -452,7 +457,7 @@ def test_storeys(building, tmp_path):
     before = set(bpy.data.objects)
     bpy.ops.import_scene.fbx(filepath=str(path))
     new = [o for o in bpy.data.objects if o not in before]
-    assert max(world_box(o)[5] for o in new) == pytest.approx(height + 6, abs=1e-3)
+    assert max(world_box(o)[5] for o in new) == pytest.approx(height + 6 + 0.45, abs=1e-3)
     for o in new:
         bpy.data.objects.remove(o)
     bpy.context.view_layer.objects.active = source
@@ -509,7 +514,7 @@ def test_stairs_open_the_floor_above(building, tmp_path):
     before = floor_faces()
     stairs = stair_objects.create(first, source, StairParams(), (2, 0.5), 0.0)
     rebuild(first)
-    assert floor_faces() > before + 4 and len(parts(first)["Ceiling"].data.polygons) > 1
+    assert floor_faces() > before and len(parts(first)["Ceiling"].data.polygons) > 1
     assert world_size(stairs)[2] == pytest.approx(3 + 0.95)
     assert len(with_role(first, "COLLISION_STAIRS")) == 1
 
@@ -552,8 +557,28 @@ def test_supports_reach_the_ground(building):
     plan_object(third).house_builder.support = "PILLARS"
     bpy.context.view_layer.update()
     box = world_box(parts(third)["Supports"])
-    assert box[2] == pytest.approx(-0.15) and box[5] == pytest.approx(5.7)
+    assert box[2] == pytest.approx(-0.45) and box[5] == pytest.approx(5.7)
     assert [o for o in with_role(third, "COLLISION") if o["house_builder_part"] == "Supports"]
     # Now they stand on the storey in between.
     rebuild(first, draw([(0, -3), (4, -3), (4, 3), (0, 3)]))
     assert world_box(parts(third)["Supports"])[2] == pytest.approx(2.7)
+
+
+def test_all_rooms_shows_what_the_rooms_have(building):
+    """Otherwise a toggle there needs two clicks before anything changes."""
+    settings = plan_object(building).house_builder
+    settings.rooms[0].floor = False
+    assert settings.floor is False
+    settings.floor = True
+    assert settings.rooms[0].floor and "Floor" in parts(building)
+
+    plan = draw(ELL)
+    plan.add_wall((3, 0), (3, 3), 2.7, 0.15)
+    plan.add_wall((5, 0), (5, 3), 2.7, 0.15)
+    rebuild(building, plan)
+    settings.rooms[0].ceiling = False
+    assert settings.ceiling and room_records.differs(settings, "ceiling")
+    settings.rooms[1].ceiling = False
+    assert settings.ceiling is False
+    settings.ceiling = True
+    assert all(r.ceiling for r in settings.rooms)

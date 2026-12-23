@@ -58,6 +58,7 @@ class MeshData:
         self.faces: list[tuple[int, ...]] = []
         self.materials: list[str] = []
         self.islands: list[int] = []
+        self.rooms: list[int] = []  # The number of the room that each face is in, or -1.
         self._lookup: dict[tuple[int, int, int], int] = {}
         self._island_count = 0
         self._shifts: dict[int, float] = {}  # Sideways, for faces unrolled from a curve.
@@ -85,7 +86,9 @@ class MeshData:
         if dot(face_normal(points), outward) < 0:
             points = points[::-1]
         self.faces.append(tuple(self._vertex(p) for p in points))
+        material, _, room = material.partition("\n")  # See in_room.
         self.materials.append(material)
+        self.rooms.append(int(room or -1))
         self.islands.append(self.new_island() if island is None else island)
 
     def box(self, low: Vec, high: Vec, material: str, skip: tuple[str, ...] = ()):
@@ -108,6 +111,26 @@ class MeshData:
         """Move everything. Faces keep their vertices, so this comes last."""
         self.vertices = [add(v, offset) for v in self.vertices]
         self._lookup.clear()
+
+    def paint(self, choices: dict[str, str]) -> None:
+        """Swap the kinds of materials for chosen ones."""
+        self.materials = [choices.get(m, m) for m in self.materials]
+
+    def take(self, other: "MeshData", chosen) -> None:
+        """Add those faces of another mesh for which ``chosen`` is true."""
+        islands: dict[int, int] = {}
+        for i, use in enumerate(chosen):
+            if not use:
+                continue
+            if i in other._shifts:
+                self._shifts[len(self.faces)] = other._shifts[i]
+            self.faces.append(tuple(self._vertex(p) for p in other.points(i)))
+            self.materials.append(other.materials[i])
+            self.rooms.append(other.rooms[i])
+            island = other.islands[i]
+            if island not in islands:
+                islands[island] = self.new_island()
+            self.islands.append(islands[island])
 
     def points(self, index: int) -> list[Vec]:
         return [self.vertices[v] for v in self.faces[index]]

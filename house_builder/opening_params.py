@@ -7,6 +7,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
 
+from .materials import DOOR as DOOR_LOOK
+from .materials import GLASS, METAL, SHUTTER, TRIM
+from .materials import WINDOW as WINDOW_LOOK
 from .params import setting
 
 DOOR, WINDOW = "DOOR", "WINDOW"
@@ -45,6 +48,12 @@ PATTERNS = (
     ("DIAMOND", "Diamond", "Crossing diagonal bars"),
     ("SUNBURST", "Sunburst", "A grid with rays in the arch"),
 )
+SHUTTERS = (
+    ("NONE", "None", "No shutters"),
+    ("LOUVERED", "Louvered", "Slanted slats in a frame"),
+    ("PANELS", "Panels", "Two sunken panels"),
+    ("BOARDS", "Boards", "Upright boards with two battens"),
+)
 
 BOTH, D, W = (DOOR, WINDOW), (DOOR,), (WINDOW,)
 
@@ -61,6 +70,11 @@ def _choice(kinds, default, label, description, items):
 
 def _count(kinds, default, label, description, high=12, low=1):
     return _setting(kinds, default, label, description, low, high, "NONE")
+
+
+def _material(kinds, kind, label):
+    return _setting(kinds, "", label, "Material. Press + to add another one", unit="NONE",
+                    material=kind)
 
 
 @dataclass(frozen=True)
@@ -112,6 +126,14 @@ class OpeningParams:
     sill: bool = _setting(W, True, "Sill", "Add a sill on both sides", unit="NONE")
     sill_depth: float = _setting(W, 0.08, "Sill Depth", "How far the sill stands out", 0.01, 0.6)
     sill_height: float = _setting(W, 0.035, "Sill Height", "Thickness of the sill", 0.005, 0.3)
+    shutters: str = _choice(W, "NONE", "Shutters", "Shutters on the outside wall", SHUTTERS)
+
+    door_material: str = _material(D, DOOR_LOOK, "Door")
+    window_material: str = _material(W, WINDOW_LOOK, "Frame")
+    shutter_material: str = _material(W, SHUTTER, "Shutters")
+    glass_material: str = _material(BOTH, GLASS, "Glass")
+    trim_material: str = _material(BOTH, TRIM, "Surround")
+    metal_material: str = _material(D, METAL, "Handle")
 
     def __post_init__(self):
         if self.shape == "ROUND":  # Taller is fine, wider can't be round.

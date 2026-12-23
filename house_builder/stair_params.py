@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .params import setting
+from .materials import FLOOR, PLASTER, TRIM
+from .params import material_setting, setting
 
 SHAPES = (
     ("STRAIGHT", "Straight", "One flight"),
@@ -50,3 +51,6 @@ class StairParams:
     headroom: float = setting(
         2.0, "Headroom", "Free height above the steps. More makes the opening longer", 1.5, 3.0
     )
+    step_material: str = material_setting(FLOOR, "Steps")
+    side_material: str = material_setting(PLASTER, "Sides")
+    trim_material: str = material_setting(TRIM, "Trim")
