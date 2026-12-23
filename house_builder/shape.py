@@ -179,7 +179,12 @@ def reach_of(plan: Plan, overhang: float = 0.0) -> float:
 
 
 def sheets_of(plan: Plan) -> list[Sheet]:
-    """The sheets with a cut or a wall that moved, and those next to them, with their gables."""
+    """The sheets with a cut or a wall that moved, and those next to them, with their gables.
+
+    There are none while the storey has roof sections.
+    """
+    if plan.sections:
+        return []
     sheets = all_sheets(plan)
     found = [bool(s.group) or has_shape(plan, s) for s in sheets]
     for _ in sheets if plan.apart else ():
@@ -1048,7 +1053,8 @@ def flattened(plan: Plan, sheet: Sheet) -> Plan:
 def without_shape(plan: Plan) -> Plan:
     """The plan with the roof that its rooms' settings give it."""
     result = plan.copy()
-    result.tops, result.folds, result.apart, result.fronts = {}, [], [], []
+    result.tops, result.folds, result.apart = {}, [], []
+    result.fronts, result.sections = [], []
     return result
 
 

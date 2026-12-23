@@ -11,6 +11,7 @@ from bpy.props import (
 )
 
 from . import exterior_ui, material_ui, opening_ui, overlay, room_records, stair_ui
+from . import section_ui
 from .building_params import ROOM_SETTINGS, BuildingParams, WallSettings
 from .draw_tool import HOUSE_OT_draw_walls
 from .edit_tool import MODES, HOUSE_OT_edit_walls
@@ -32,6 +33,7 @@ from .properties import blender_property, read_params
 from .room_tool import (
     HOUSE_OT_own_roof, HOUSE_OT_pick_room, HOUSE_OT_remove_room, draw_hint, draw_rooms,
 )
+from .sections import SectionParams
 from .state import is_paused, paused
 from .storey_ui import CLASSES as STOREY_CLASSES
 from .storey_ui import draw_storeys
@@ -124,6 +126,16 @@ class HouseRoom(bpy.types.PropertyGroup):
     params = BuildingParams
 
 
+class HouseRoofSection(bpy.types.PropertyGroup):
+    """A part of the roof with an outline of its own. ``name`` is built in."""
+
+    __annotations__ = {
+        **{f.name: blender_property(f, update=_restyle) for f in fields(SectionParams)},
+        "shape": StringProperty(options={"HIDDEN"}),  # Its corners.
+    }
+    params = SectionParams
+
+
 class HouseBuildingSettings(bpy.types.PropertyGroup):
     __annotations__ = {
         **{f.name: blender_property(
@@ -133,6 +145,11 @@ class HouseBuildingSettings(bpy.types.PropertyGroup):
         "active_room": IntProperty(
             name="Room", description="Click to highlight the room and change only its settings. "
             "Double-click to rename it", update=_pick_room,
+        ),
+        "roof_sections": CollectionProperty(type=HouseRoofSection),
+        "active_section": IntProperty(
+            name="Roof Section", description="Click to change the section's settings. "
+            "Double-click to rename it", default=-1, update=_redraw,
         ),
         "room_scope": EnumProperty(
             name="Change",
@@ -423,6 +440,7 @@ CLASSES = (
     *STOREY_CLASSES,
     HouseWallSettings,
     HouseRoom,
+    HouseRoofSection,
     HouseBuildingSettings,
     HouseExportSettings,
     HOUSE_OT_draw_walls,
@@ -437,6 +455,7 @@ CLASSES = (
     HOUSE_UL_rooms,
     HOUSE_PT_floor_plan,
     HOUSE_PT_building,
+    *section_ui.CLASSES,
 )
 
 

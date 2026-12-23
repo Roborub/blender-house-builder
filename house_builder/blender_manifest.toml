@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "house_builder"
-version = "0.17.1"
+version = "0.18.0"
 name = "House Builder"
 tagline = "Draw floor plans with doors and windows, ready for games"
 maintainer = "Roborub"

@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from .eaves import RoofEdge
 from .meshdata import MeshData, cross, dot, face_normal, sub
 from .openings import Hole, Placed, holes_on
-from .plan import Layout, Point, area, contains
+from .plan import Layout, Point, area, contains, lerp
 from .polygons import convex_pieces, simplify
 from .regions import combine, pieces
 from .shape import capped
@@ -16,6 +16,7 @@ from .shape import capped
 UP = (0.0, 0.0, 1.0)
 DOWN = (0.0, 0.0, -1.0)
 SAME_PLANE = 0.02
+LEAST = 1e-6  # Areas below this are nothing.
 
 
 @dataclass(frozen=True)
@@ -135,6 +136,43 @@ def planes(roofs: list[RoofEdge]):
                 continue
             result.append((outline if area(outline) > 0 else outline[::-1],
                            lambda q, n=n, level=level: (level - n[0] * q[0] - n[1] * q[1]) / n[2]))
+    return highest(result) if any(roof.section for roof in roofs) else result
+
+
+def below(polygon, slope: Point, level: float) -> list[Point]:
+    """The part of a convex polygon where ``slope`` times the point is at most ``level``."""
+    if math.hypot(*slope) < 1e-9:
+        return polygon if level >= 0 else []
+    result = []
+    values = [slope[0] * p[0] + slope[1] * p[1] - level for p in polygon]
+    for k, (p, v) in enumerate(zip(polygon, values)):
+        q, w = polygon[k - 1], values[k - 1]
+        if v * w < 0:
+            result.append(lerp(p, q, v / (v - w)))
+        if v <= 0:
+            result.append(p)
+    return result
+
+
+def highest(planes) -> list:
+    """The slopes of roofs that overlap, each only where no other one is above it."""
+    split = [(part, level) for outline, level in planes for part in convex_pieces(outline)]
+    result = []
+    for i, (outline, level) in enumerate(split):
+        holes = []
+        for j, (other, over) in enumerate(split):
+            if i == j:
+                continue
+
+            def gap(p, over=over, level=level):
+                return level(p) - over(p)
+
+            start = gap((0.0, 0.0))
+            slope = (gap((1.0, 0.0)) - start, gap((0.0, 1.0)) - start)
+            hole = below(other, slope, -start + (-1e-6 if j > i else 1e-6))
+            if len(hole) > 2 and abs(area(hole)) > LEAST:
+                holes.append(hole)
+        result += [(part, level) for part in (without(outline, holes) if holes else [outline])]
     return result
 
 

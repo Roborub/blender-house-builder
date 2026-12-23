@@ -223,10 +223,13 @@ def settle(dormers: list[Dormer], edges: list[RoofEdge], rooms) -> None:
     taken: list[Dormer] = []
     for dormer in dormers:
         dormer.problem = "There is no roof here"
-        for roof, _, outline, normal, level in slopes_of(edges):
-            if contains(outline, dormer.point):
-                _stand(dormer, roof, outline, normal, level)
-                break
+        x, y = dormer.point
+        found = [(level - n[0] * x - n[1] * y) / n[2] if contains(outline, (x, y)) else None
+                 for _, _, outline, n, level in slopes_of(edges)]
+        best = max((z for z in found if z is not None), default=None)  # Of roofs that overlap.
+        if best is not None:
+            roof, _, outline, normal, level = list(slopes_of(edges))[found.index(best)]
+            _stand(dormer, roof, outline, normal, level)
         if dormer.problem:
             continue
         if any(_overlap(dormer.cover, other.cover) for other in taken):

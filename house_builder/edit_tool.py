@@ -19,6 +19,7 @@ from .front_mode import FRONT_KEYS, FrontMode
 from .guides import wall_span
 from .overlay import draw_guides, draw_lines, is_imperial
 from .plan import Layout, Plan, segment_position
+from .section_mode import SectionMode
 from .slope_mode import SHAPE_KEYS, SlopeMode
 from .viewport_tool import (
     DIGITS, DRAG_PIXELS, NAVIGATION, REACH_PIXELS, ViewportTool, box_lines, is_tool_running,
@@ -53,11 +54,15 @@ MODES = (
     ("FRONT", "Front Gable", "Drag along a wall to put a gable there, in front of the roof. Drag "
      "its corners for the width and its top for the steepness", "LINCURVE",
      "Drag along a wall from side to side"),
+    ("SECTION", "Roof Section", "Drag rectangles over the plan, or draw lines, for parts of the "
+     "roof with their own shape, pitch and height. They can overlap", "MOD_BUILD",
+     "Drag a rectangle for a new section, or click one to change it"),
 )
 SHAPING = {"SLOPE", "FRONT"}  # These change the roof.
+ROOFS = {*SHAPING, "SECTION"}
 
 
-class HOUSE_OT_edit_walls(FrontMode, SlopeMode, ViewportTool, bpy.types.Operator):
+class HOUSE_OT_edit_walls(SectionMode, FrontMode, SlopeMode, ViewportTool, bpy.types.Operator):
     bl_idname = "house_builder.edit_walls"
     bl_label = "Edit Walls"
     bl_options = {"UNDO"}
@@ -96,7 +101,7 @@ class HOUSE_OT_edit_walls(FrontMode, SlopeMode, ViewportTool, bpy.types.Operator
 
     def switch(self, context, mode):
         self.put_back()
-        self.mode, self.drawing = mode, None
+        self.mode, self.drawing, self.line = mode, None, None
         self.wall = self.corner = self.spot = None
         self.clear_shape()
         self.show_inside()
@@ -104,8 +109,8 @@ class HOUSE_OT_edit_walls(FrontMode, SlopeMode, ViewportTool, bpy.types.Operator
 
     def show_inside(self):
         """Take the roofs off, unless they are what is being changed."""
-        keep_open([] if self.mode in SHAPING else [
-            find_building(o).name for o in all_plans() if o.visible_get() and o.data.edges])
+        names = [find_building(o).name for o in all_plans() if o.visible_get() and o.data.edges]
+        keep_open([] if self.mode in ROOFS else names, names if self.mode == "SECTION" else [])
 
     # Events
 
@@ -132,7 +137,7 @@ class HOUSE_OT_edit_walls(FrontMode, SlopeMode, ViewportTool, bpy.types.Operator
                 if pressed and self.held:  # Dragging works too.
                     if math.dist(pressed, (event.mouse_x, event.mouse_y)) > DRAG_PIXELS:
                         self.put_down()
-                        if self.mode in SHAPING and not self.held:
+                        if self.mode in ROOFS and not self.held:
                             self.aim(context, event)
                     elif self.mode == "SLOPE" and self.part["kind"] == "WALL" and (
                             not self.held.get("slide")):
@@ -141,7 +146,12 @@ class HOUSE_OT_edit_walls(FrontMode, SlopeMode, ViewportTool, bpy.types.Operator
                     elif self.mode == "FRONT" and self.part["kind"] == "NEW":
                         self.place_front(bpy.data.collections[self.building])
                         self.aim(context, event)
+                    elif self.mode == "SECTION" and self.part["kind"] == "NEW":
+                        self.pick_section(bpy.data.collections[self.building])
+                        self.aim(context, event)
         elif not press:
+            pass
+        elif self.mode == "SECTION" and self.section_key(context, event):
             pass
         elif typing:
             self.typed += DIGITS[event.type]
@@ -179,11 +189,16 @@ class HOUSE_OT_edit_walls(FrontMode, SlopeMode, ViewportTool, bpy.types.Operator
             return
         self.wall = self.corner = self.spot = None
         self.message = ""
-        if self.mode == "SLOPE":
-            self.find_shape(event)
+        if self.mode == "SECTION":
+            if event.type == "MOUSEMOVE":
+                self.told = ""
+            self.find_section(context, event)
             return
-        if self.mode == "FRONT":
-            self.find_front(event)
+        if self.mode in SHAPING:
+            self.find_shape(event) if self.mode == "SLOPE" else self.find_front(event)
+            if self.plan.sections and self.part:
+                self.clear_shape()
+                self.message = "Remove the roof sections first. They replace this roof"
             return
         if self.mode in {"CORNER", "ROUND"}:
             self.find_corner(event)
@@ -274,6 +289,8 @@ class HOUSE_OT_edit_walls(FrontMode, SlopeMode, ViewportTool, bpy.types.Operator
             self.click_shape(building, event)
         elif self.mode == "FRONT":
             self.click_front(building, event)
+        elif self.mode == "SECTION":
+            self.click_section(building, event)
         elif self.mode in {"MOVE", "CORNER", "ROUND"}:
             if (self.wall if self.mode == "MOVE" else self.corner) is not None:
                 self.pick_up(building, event)
@@ -330,6 +347,9 @@ class HOUSE_OT_edit_walls(FrontMode, SlopeMode, ViewportTool, bpy.types.Operator
             return
         if self.mode == "FRONT":
             self.drag_front(building, event)
+            return
+        if self.mode == "SECTION":
+            self.drag_section(building, event)
             return
         settings = context.scene.house_builder_wall
         frame = plan_object(building).matrix_world
@@ -438,12 +458,15 @@ class HOUSE_OT_edit_walls(FrontMode, SlopeMode, ViewportTool, bpy.types.Operator
         self.last = building.name
         if self.mode == "FRONT":
             self.keep_front()
+        number = self.held.get("section")
         self.held = self.pressed = None
         self.typed = self.note = ""
         self.wall = self.corner = None
         self.clear_shape()
         self.plan = edit.result()
         rebuild(building, self.plan)
+        if number is not None:
+            self.choose(building, number)
 
     def put_back(self):
         if not self.held:
@@ -503,7 +526,7 @@ class HOUSE_OT_edit_walls(FrontMode, SlopeMode, ViewportTool, bpy.types.Operator
     def show_status(self, context):
         _, label, _, _, hint = next(m for m in MODES if m[0] == self.mode)
         keys = self.shape_keys() if self.mode == "SLOPE" else self.front_keys() if (
-            self.mode == "FRONT") else [
+            self.mode == "FRONT") else self.section_keys() if self.mode == "SECTION" else [
             ("MOUSE_LMB", "Drop" if self.held else hint)]
         if self.held and self.mode == "MOVE":
             keys += [("EVENT_RETURN", "Type a distance, then Enter"),
@@ -529,6 +552,8 @@ class HOUSE_OT_edit_walls(FrontMode, SlopeMode, ViewportTool, bpy.types.Operator
             parts += self.shape_text(context)
         elif self.mode == "FRONT" and self.part:
             parts += self.front_text(context)
+        elif self.mode == "SECTION":
+            parts += self.section_text(context) or [hint]
         elif self.held and self.mode == "ROUND":
             parts.append(f"Radius {format_length(self.offset, is_imperial(context))}"
                          if self.offset else "Sharp corner")
@@ -547,6 +572,9 @@ class HOUSE_OT_edit_walls(FrontMode, SlopeMode, ViewportTool, bpy.types.Operator
             return
         if context.area == self.area and self.mode == "FRONT":
             self.draw_fronts()
+            return
+        if context.area == self.area and self.mode == "SECTION":
+            self.draw_sections()
             return
         if context.area != self.area or building is None:
             return
