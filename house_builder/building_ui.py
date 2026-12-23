@@ -22,7 +22,7 @@ from .drawn import (
     rebuild,
     show_covers,
 )
-from .export import ENGINES, export_building
+from .export import ENGINES, export_building, save_unity_importer
 from .meshes import with_role
 from .overlay import is_imperial
 from .plan import area
@@ -382,6 +382,31 @@ class HOUSE_PT_building(bpy.types.Panel):
             box.prop(context.scene.house_builder, "directory")
             box.prop(context.scene.house_builder, "separate_rooms")
             box.operator(HOUSE_OT_export_building.bl_idname, icon="EXPORT")
+            if context.scene.house_builder.engine == "UNITY":
+                box.operator(HOUSE_OT_save_unity_importer.bl_idname, icon="FILE_SCRIPT")
+
+
+class HOUSE_OT_save_unity_importer(bpy.types.Operator):
+    bl_idname = "house_builder.save_unity_importer"
+    bl_label = "Add Unity Import Script"
+    bl_description = (
+        "Put a script in an Editor folder inside the export folder, which has to be in your Unity "
+        "project's Assets. When Unity imports a house, it adds the Mesh Collider, hides the "
+        "collision, marks everything but doors as static and uses your materials with the same names"
+    )
+
+    def execute(self, context):
+        directory = context.scene.house_builder.directory
+        if directory.startswith("//") and not bpy.data.filepath:
+            self.report({"ERROR"}, "Save the .blend file first, or choose a full export folder")
+            return {"CANCELLED"}
+        try:
+            path = save_unity_importer(bpy.path.abspath(directory))
+        except OSError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Saved {path}")
+        return {"FINISHED"}
 
 
 CLASSES = (
@@ -397,6 +422,7 @@ CLASSES = (
     HOUSE_OT_edit_plan,
     HOUSE_OT_resize_walls,
     HOUSE_OT_export_building,
+    HOUSE_OT_save_unity_importer,
     HOUSE_UL_rooms,
     HOUSE_PT_floor_plan,
     HOUSE_PT_building,

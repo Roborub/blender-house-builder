@@ -10,6 +10,8 @@ import bpy
 from .drawn import PART_KEY, ROOM, plan_object
 from .meshes import remove
 
+ROOM_KEY = "house_builder_room"  # The number of the room in its storey, or 0.
+
 
 @contextmanager
 def split_rooms(stack, parts):
@@ -44,6 +46,7 @@ def _pieces(stack, part) -> list[bpy.types.Object]:
             label = f"{storey.name}_{rooms[number - 1].name}_{part[PART_KEY]}"
         obj = bpy.data.objects.new(label, _subset(part.data, numbers, number))
         obj.data.name = label
+        obj[ROOM_KEY] = number
         obj.parent = part.parent
         storey.objects.link(obj)
         result.append(obj)

@@ -14,7 +14,7 @@ def main():
     target.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(SOURCE.rglob("*")):
-            if path.suffix in {".py", ".toml"}:
+            if path.suffix in {".py", ".toml", ".cs"}:
                 archive.write(path, path.relative_to(SOURCE).as_posix())
     print(target)
 
