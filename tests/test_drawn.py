@@ -631,3 +631,40 @@ def test_slopes_are_kept_in_the_plan_object(building):
     upper = add_storey(building)
     assert roof_above(building, changed)[0] is None
     assert [w.slope for w in read_plan(plan_object(upper)).walls].count(90) == 1
+
+
+def shapes(collection):
+    """What every part looks like: corners, materials and texture positions."""
+    return {name: (sorted(tuple(round(c, 4) for c in v.co) for v in o.data.vertices),
+                   [m.name for m in o.data.materials],
+                   {l.name: sorted(tuple(round(c, 4) for c in d.uv) for d in l.data)
+                    for l in o.data.uv_layers})
+            for name, o in parts(collection).items()}
+
+
+def test_unchanged_parts_keep_their_mesh(building):
+    walls, hulls = parts(building)["Walls"].data, with_role(building, "COLLISION")
+    plan_object(building).house_builder.roof_pitch = 50
+    assert parts(building)["Walls"].data == walls
+    assert with_role(building, "COLLISION") == hulls
+    before = shapes(building)
+    walls.vertices[0].co.z += 1  # Edited by hand, so made anew.
+    rebuild(building)
+    assert shapes(building) == before
+
+
+def test_roof_draft_shows_the_same_roof(building):
+    sloped = read_plan(plan_object(building)).sloped({0}, 60)
+    rebuild(building, sloped, draft=True, roof=True)
+    draft = shapes(building)
+    rebuild(building, sloped)
+    full = shapes(building)
+    assert {n: s[:2] for n, s in draft.items()} == {n: s[:2] for n, s in full.items()}
+    assert all(len(s[2]) == 2 for s in full.values())  # The texture positions are back.
+
+
+def test_new_material_reaches_unchanged_parts(building):
+    roof = parts(building)["Roof"]
+    roof.data.materials[0] = bpy.data.materials.new("Other")
+    rebuild(building)
+    assert parts(building)["Roof"].data.materials[0].name == "homebuilder_Roof_1"

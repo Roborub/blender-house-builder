@@ -25,7 +25,11 @@ from .building_params import WallSettings
 from .exterior_params import ExteriorParams
 from .looks import add_prefixes
 from .materials import WALL, choice
-from .meshes import SMOOTH_ANGLE, ROLE_KEY, add_surface, new_mesh, remove, smooth, swap_mesh, with_role
+from .meshes import (
+    MADE_KEY, ROLE_KEY, SMOOTH_ANGLE, add_surface, fingerprint, is_current, new_mesh, remember,
+    remove, smooth, swap_mesh, with_role,
+)
+from .meshdata import MeshData
 from .openings import place
 from .parts import OBJECTS, ON_ROOF, divide, hull_object, merge
 from .plan import Layout, Plan, Wall
@@ -266,11 +270,12 @@ def add_gables(collection, layout: Layout, styles) -> None:
     layout.gables = _gables[collection.name][1]
 
 
-def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
+def rebuild(collection, plan: Plan | None = None, draft: bool = False,
+            roof: bool = False) -> None:
     """Regenerate a storey, and what it changes above and below. See _rebuild."""
     if not draft:
         add_prefixes()
-    _rebuild(collection, plan, draft)
+    _rebuild(collection, plan, draft, roof)
     if draft:
         return
     if set_levels(collection):  # Stairs got longer or shorter, and so did their openings.
@@ -309,8 +314,6 @@ def _sync_on_roof(stack) -> None:
     for storey in stack:
         source = plan_object(storey)
         texture_size = source.house_builder.texture_size
-        for hull in with_role(storey, fixtures.HULL_ROLE):
-            remove(hull)
         fixtures.sync_vents(storey, levels[storey], roofs, _covers_hidden(storey), texture_size)
         layout = layout_of(storey, _plan_of(storey))
         placed = place(layout, [openings.read(o) for o in openings.objects_of(storey)])
@@ -320,7 +323,7 @@ def _sync_on_roof(stack) -> None:
         chimneys, hulls = fixtures.sync_fireplaces(
             storey, layout, placed, _height(source), levels[storey], roofs, ground, texture_size)
         _place_part(storey, CHIMNEY, chimneys if chimneys.faces else None)
-        _add_hulls(storey, source, hulls, fixtures.HULL_ROLE)
+        _set_hulls(storey, source, hulls, fixtures.HULL_ROLE)
 
 
 def _ground(storey, layout, around) -> float:
@@ -464,12 +467,13 @@ def site_of(collection) -> Site:
     return _site(collection, layout, params, styles, _around(collection), exterior_of(collection))
 
 
-def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
+def _rebuild(collection, plan: Plan | None = None, draft: bool = False,
+             roof: bool = False) -> None:
     """Regenerate every part. Changes nothing if the plan can't be built.
 
     Without ``plan`` the walls come from the plan object, and doors and windows follow
     any walls that were moved there. A ``draft`` is for previews. It leaves the roof, the
-    ceiling and the collision as they are, and leaves out UVs.
+    ceiling and the collision as they are, and leaves out UVs. With ``roof`` it does the roof too.
     """
     source = plan_object(collection)
     settings = source.house_builder
@@ -497,7 +501,7 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
     around.porches = [outline for _, outline, _ in porches]
     around.steps = [point for point, _ in site.steps]
     problems = []
-    dormers = [] if draft else fixtures.dormers_of(collection)
+    dormers = [] if draft and not roof else fixtures.dormers_of(collection)
     parts = build_parts(layout, params, cuts, styles, around, exterior, problems, dormers)
     source[ROOF_FAILED] = bool(problems)
     for obj, outline, chosen in porches:
@@ -513,13 +517,17 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
 
     old = {o[PART_KEY]: o for o in with_role(collection, "PART")}
     for name in OBJECTS:
-        if draft and name in COVERS and name != "Gables":
+        if draft and not roof and name in COVERS and name != "Gables":
             continue
         if name not in parts:
             if name in old:
                 remove(old[name])
             continue
         data = parts[name]
+        curves = params.curve_steps if layout.curves else 0
+        key = fingerprint(data, params.texture_size, curves, numbers)
+        if is_current(old.get(name), key, data, uvs=not draft):
+            continue
         mesh = new_mesh(f"{collection.name}_{name}", data)
         add_surface(mesh, data, params.texture_size, uvs=not draft)
         if any(room >= 0 for room in data.rooms):
@@ -532,9 +540,12 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
             if name in {"Roof", "RoofTrim"}:
                 pieces = max(2, pieces // 2)
             smooth(mesh, min(SMOOTH_ANGLE, 1.3 * math.pi / 2 / pieces))
-        _place(collection, source, old.get(name), mesh, name)
+        remember(_place(collection, source, old.get(name), mesh, name), key, uvs=not draft)
     show_covers(collection)
     openings.sync(collection, source, layout, objects, placed, params.texture_size, draft)
+    if roof or not draft:
+        hidden = _covers_hidden(collection)
+        fixtures.sync_dormers(collection, dormers, hidden, params.texture_size)
     if draft:
         return
     hulls = [(hull_object(name, parts), piece)
@@ -542,27 +553,34 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
                  layout, params, cuts, styles, around, exterior).items() for piece in group]
     for obj, outline, chosen in porches:
         hulls += [(obj.name, piece) for piece in porch_collision(outline, chosen, site)]
-    fixtures.sync_dormers(collection, dormers, _covers_hidden(collection), params.texture_size)
     if around.below is None:
         hulls += fixtures.sync_steps(collection, -site.ground, params.texture_size)
     fixtures.note_count(collection, source)
-    for obj in with_role(collection, "COLLISION"):
-        if obj[ROLE_KEY] not in {stair_objects.HULL_ROLE, fixtures.HULL_ROLE}:
-            remove(obj)
-    _add_hulls(collection, source, hulls, "COLLISION")
+    _set_hulls(collection, source, hulls, "COLLISION")
 
 
 _CURVED = {"Walls", "ExteriorWalls", "Roof", "RoofTrim", "Foundation", "Siding", "ExteriorTrim"}
 
 
-def _add_hulls(collection, source, hulls, role: str) -> None:
-    """Add collision: pairs of the part or object that it belongs to, and a convex mesh."""
+def _set_hulls(collection, source, hulls, role: str) -> None:
+    """Replace collision: pairs of the part or object that it belongs to, and a convex mesh."""
+    if role == "COLLISION":
+        others = {stair_objects.HULL_ROLE, fixtures.HULL_ROLE}
+        old = [o for o in with_role(collection, role) if o[ROLE_KEY] not in others]
+    else:
+        old = with_role(collection, role)
+    key = fingerprint(MeshData(), [(name, fingerprint(piece)) for name, piece in hulls])
+    if len(old) == len(hulls) and all(o.get(MADE_KEY) == key for o in old):
+        return
+    for obj in old:
+        remove(obj)
     word = role.title().replace("_", "")
     for i, (name, piece) in enumerate(hulls):
         mesh = new_mesh(f"{collection.name}_{word}_{i:02d}", piece)
         obj = bpy.data.objects.new(mesh.name, mesh)
         obj[ROLE_KEY] = role if role != "COLLISION" else f"{role}_{i:03d}"
         obj[PART_KEY] = name
+        obj[MADE_KEY] = key
         obj.parent = source
         collection.objects.link(obj)
         obj.display_type = "WIRE"
@@ -577,10 +595,15 @@ def _place_part(collection, name: str, data) -> None:
         if old:
             remove(old)
         return
-    mesh = new_mesh(f"{collection.name}_{name}", data)
-    add_surface(mesh, data, source.house_builder.texture_size)
-    smooth(mesh)
-    _place(collection, source, old, mesh, name).hide_viewport = _covers_hidden(collection)
+    texture_size = source.house_builder.texture_size
+    key = fingerprint(data, texture_size)
+    if not is_current(old, key, data):
+        mesh = new_mesh(f"{collection.name}_{name}", data)
+        add_surface(mesh, data, texture_size)
+        smooth(mesh)
+        old = _place(collection, source, old, mesh, name)
+        remember(old, key)
+    old.hide_viewport = _covers_hidden(collection)
 
 
 def _place(collection, source, obj, mesh, part):

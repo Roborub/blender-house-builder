@@ -439,7 +439,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
             return
         self.held["edit"] = edit
         self.message = ""
-        rebuild(building, edit.result() if edit else self.plan)  # With the roof.
+        rebuild(building, edit.result() if edit else self.plan, draft=True, roof=True)
         if plan_object(building)[ROOF_FAILED]:
             self.message = "These slopes don't meet. Try another angle"
 

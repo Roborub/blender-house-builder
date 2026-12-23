@@ -40,10 +40,18 @@ def normalize(a: Vec) -> Vec:
 
 def face_normal(points: list[Vec]) -> Vec:
     """Normal of a flat face with any number of corners, inward ones included."""
-    total = (0.0, 0.0, 0.0)
-    for a, b in zip(points[1:], points[2:]):
-        total = add(total, cross(sub(a, points[0]), sub(b, points[0])))
-    return normalize(total)
+    # Written out, because every face goes through here several times.
+    x0, y0, z0 = points[0]
+    nx = ny = nz = 0.0
+    ax, ay, az = points[1][0] - x0, points[1][1] - y0, points[1][2] - z0
+    for x, y, z in points[2:]:
+        bx, by, bz = x - x0, y - y0, z - z0
+        nx += ay * bz - az * by
+        ny += az * bx - ax * bz
+        nz += ax * by - ay * bx
+        ax, ay, az = bx, by, bz
+    size = 1 / math.sqrt(nx * nx + ny * ny + nz * nz)
+    return nx * size, ny * size, nz * size
 
 
 class MeshData:
@@ -69,10 +77,11 @@ class MeshData:
 
     def _vertex(self, p: Vec) -> int:
         key = (round(p[0] * 1e5), round(p[1] * 1e5), round(p[2] * 1e5))
-        if key not in self._lookup:
-            self._lookup[key] = len(self.vertices)
+        found = self._lookup.get(key)
+        if found is None:
+            found = self._lookup[key] = len(self.vertices)
             self.vertices.append(p)
-        return self._lookup[key]
+        return found
 
     def face(self, points: list[Vec], outward: Vec, material: str, island: int | None = None,
              start: float | None = None):
@@ -85,7 +94,7 @@ class MeshData:
             self._shifts[len(self.faces)] = start - dot(points[0], u)
         if dot(face_normal(points), outward) < 0:
             points = points[::-1]
-        self.faces.append(tuple(self._vertex(p) for p in points))
+        self.faces.append(tuple([self._vertex(p) for p in points]))
         material, _, room = material.partition("\n")  # See in_room.
         self.materials.append(material)
         self.rooms.append(int(room or -1))
@@ -119,12 +128,16 @@ class MeshData:
     def take(self, other: "MeshData", chosen) -> None:
         """Add those faces of another mesh for which ``chosen`` is true."""
         islands: dict[int, int] = {}
+        place: dict[int, int] = {}  # Of each vertex in this mesh.
         for i, use in enumerate(chosen):
             if not use:
                 continue
             if i in other._shifts:
                 self._shifts[len(self.faces)] = other._shifts[i]
-            self.faces.append(tuple(self._vertex(p) for p in other.points(i)))
+            for v in other.faces[i]:
+                if v not in place:
+                    place[v] = self._vertex(other.vertices[v])
+            self.faces.append(tuple([place[v] for v in other.faces[i]]))
             self.materials.append(other.materials[i])
             self.rooms.append(other.rooms[i])
             island = other.islands[i]
@@ -144,25 +157,27 @@ class MeshData:
 
     def _flat(self, index: int) -> list[tuple[float, float]]:
         """Face corners in metres on the face's own plane, with V pointing uphill."""
-        n = self.normal(index)
-        if abs(n[2]) > 0.999:
-            u, v = (1.0, 0.0, 0.0), (0.0, math.copysign(1.0, n[2]), 0.0)
-        else:
-            u = normalize(cross((0.0, 0.0, 1.0), n))
-            v = cross(n, u)
+        points = self.points(index)
+        n = face_normal(points)
         shift = self._shifts.get(index, 0.0)
-        return [(dot(p, u) + shift, dot(p, v)) for p in self.points(index)]
+        if abs(n[2]) > 0.999:
+            up = math.copysign(1.0, n[2])
+            return [(p[0] + shift, p[1] * up) for p in points]
+        (ux, uy, _), (vx, vy, vz) = _axes(n)
+        return [(x * ux + y * uy + shift, x * vx + y * vy + z * vz) for x, y, z in points]
 
-    def tiling_uvs(self, texture_size: float) -> list[list[tuple[float, float]]]:
+    def flats(self) -> list[list[tuple[float, float]]]:
+        """All faces in metres on their own planes, which both kinds of UVs start from."""
+        return [self._flat(i) for i in range(len(self.faces))]
+
+    def tiling_uvs(self, texture_size: float, flats=None) -> list[list[tuple[float, float]]]:
         """UVs at one constant texel density, for tiling textures."""
-        return [
-            [(u / texture_size, v / texture_size) for u, v in self._flat(i)]
-            for i in range(len(self.faces))
-        ]
+        return [[(u / texture_size, v / texture_size) for u, v in flat]
+                for flat in flats or self.flats()]
 
-    def lightmap_uvs(self) -> list[list[tuple[float, float]]]:
+    def lightmap_uvs(self, flats=None) -> list[list[tuple[float, float]]]:
         """UVs inside 0..1 where no two islands overlap, for baked lighting."""
-        flats = [self._flat(i) for i in range(len(self.faces))]
+        flats = flats or self.flats()
         bounds: dict[int, list[float]] = {}
         for island, flat in zip(self.islands, flats):
             box = bounds.setdefault(island, [math.inf, math.inf, -math.inf, -math.inf])
@@ -196,6 +211,12 @@ class MeshData:
                 corners.append(((x + du) / side, (y + dv) / side))
             result.append(corners)
         return result
+
+
+def _axes(n: Vec) -> tuple[Vec, Vec]:
+    """Sideways and uphill on a plane that isn't level."""
+    u = normalize(cross((0.0, 0.0, 1.0), n))
+    return u, cross(n, u)
 
 
 def _pack_rows(sizes, order, side):

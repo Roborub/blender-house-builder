@@ -20,7 +20,10 @@ from .fixtures import (
 )
 from .foundation import add_turned, steps_collision, steps_mesh
 from .meshdata import MeshData
-from .meshes import ROLE_KEY, add_surface, new_mesh, remove, smooth, swap_mesh, with_role
+from .meshes import (
+    ROLE_KEY, add_surface, fingerprint, is_current, new_mesh, remember, remove, smooth, swap_mesh,
+    with_role,
+)
 from .openings import Opening
 from .opening_params import OpeningParams
 from .plan import Layout, contains, segment_position
@@ -206,10 +209,14 @@ def place_steps(storey, site: Site) -> None:
 
 
 def dress(obj, data: MeshData, texture_size: float) -> None:
+    key = fingerprint(data, texture_size)
+    if is_current(obj, key, data):
+        return
     mesh = new_mesh(obj.name, data)
     add_surface(mesh, data, texture_size)
     smooth(mesh)
     swap_mesh(obj, mesh)
+    remember(obj, key)
 
 
 def sync_steps(storey, drop: float, texture_size: float):

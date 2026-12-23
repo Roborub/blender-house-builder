@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import math
-from functools import cache
+from functools import cache, lru_cache
 
 from .plan import Point, area, contains, segment_position
 
 
 def middle(points: list[Point]) -> Point:
     """A point well inside an outline, for its name and to recognise it by."""
+    return _middle(tuple(map(tuple, points)))
+
+
+@lru_cache(512)  # Every rebuild asks for the same few.
+def _middle(points: tuple[Point, ...]) -> Point:
     left, right = min(p[0] for p in points), max(p[0] for p in points)
     low, high = min(p[1] for p in points), max(p[1] for p in points)
     lines = list(zip(points, points[1:] + points[:1]))
