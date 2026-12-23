@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from dataclasses import replace
 
 import bmesh
 import bpy
@@ -16,8 +15,10 @@ import bpy
 from . import exterior_objects as fixtures
 from . import opening_objects as openings
 from . import room_records, stair_objects
+from .attic import spaces
 from .building import (
-    Around, base_level, build_collision, build_parts, footprint, ground_level, outlines,
+    Around, base_level, build_collision, build_parts, find_gables, footprint,
+    ground_level, outlines,
     pitch_above, roof_edges,
 )
 from .building_params import WallSettings
@@ -44,6 +45,7 @@ COVERS = (*ON_ROOF, CHIMNEY)  # What hides the rooms from above.
 ROOF_FAILED = "house_builder_roof_failed"  # Whether slopes don't meet, so it is flat.
 ROOM = "room"  # Stored on the faces of parts: the room's place in the list, from 1.
 
+_gables: dict[str, tuple] = {}  # What add_gables found last for each storey.
 _open: set[str] = set()  # Buildings without their top, while a tool is at work.
 
 
@@ -66,8 +68,11 @@ def _covers_hidden(collection) -> bool:
 def show_covers(collection) -> None:
     """Show or hide the roof and ceiling, as the settings and tools want."""
     hide = _covers_hidden(collection)
+    shown = plan_object(ground(collection)).house_builder.show_roof
     for obj in with_role(collection, "PART"):
-        if obj[PART_KEY] in COVERS:
+        if obj[PART_KEY] == "Gables":  # Those are walls too, so tools leave them.
+            obj.hide_viewport = not shown or is_cut_open(collection)
+        elif obj[PART_KEY] in COVERS:
             obj.hide_viewport = hide
     for obj in fixtures.objects_of(collection, "VENT"):
         obj.hide_viewport = hide
@@ -228,6 +233,24 @@ def write_plan(obj, plan: Plan) -> None:
     mesh.update()
 
 
+def layout_of(collection, plan: Plan | None = None) -> Layout:
+    """The layout of a storey, with the gables that windows can go in."""
+    source = plan_object(collection)
+    layout = Layout(read_plan(source) if plan is None else plan)
+    settings = source.house_builder
+    styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
+    add_gables(collection, layout, styles)
+    return layout
+
+
+def add_gables(collection, layout: Layout, styles) -> None:
+    above = _around(collection).above
+    key = repr((layout.source, styles, above))
+    if _gables.get(collection.name, ("",))[0] != key:
+        _gables[collection.name] = key, find_gables(layout, styles, above)
+    layout.gables = _gables[collection.name][1]
+
+
 def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
     """Regenerate a storey, and what it changes above and below. See _rebuild."""
     if not draft:
@@ -274,7 +297,7 @@ def _sync_on_roof(stack) -> None:
         for hull in with_role(storey, fixtures.HULL_ROLE):
             remove(hull)
         fixtures.sync_vents(storey, levels[storey], roofs, _covers_hidden(storey), texture_size)
-        layout = Layout(_plan_of(storey))
+        layout = layout_of(storey, _plan_of(storey))
         placed = place(layout, [openings.read(o) for o in openings.objects_of(storey)])
         around = _around(storey)
         ground = around.height_below if around.below is not None else (
@@ -406,6 +429,8 @@ def _site(collection, layout, params, styles, around, exterior) -> Site:
         ceiling=max((w.height for w in layout.plan.walls), default=2.7),
         roof=Counter(styles or [params]).most_common(1)[0][0],
         outer=choice(WALL, params.outside_material), exterior=exterior)
+    if any(s.vaulted for s in styles):
+        site.spaces = spaces(layout, styles, roof_edges(layout, styles, around.above))
     if above:
         site.above = _footprint(above)
     if below:
@@ -443,12 +468,11 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
     items = [openings.read(o) for o in objects]
     if follow:
         items = openings.follow_walls(source, objects, items)
-    placed = place(layout, items)
-    cuts = [p for p in placed if p]
     matches = room_records.match(settings, layout)
     styles = room_records.styles(settings, matches, params)
-    if draft:
-        styles = [replace(s, roof="NONE", ceiling=False) for s in styles]
+    add_gables(collection, layout, styles)
+    placed = place(layout, items)
+    cuts = [p for p in placed if p]
     around = _around(collection)
     exterior = exterior_of(collection)
     site = _site(collection, layout, params, styles, around, exterior)
@@ -473,7 +497,7 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
 
     old = {o[PART_KEY]: o for o in with_role(collection, "PART")}
     for name in OBJECTS:
-        if draft and name in COVERS:
+        if draft and name in COVERS and name != "Gables":
             continue
         if name not in parts:
             if name in old:

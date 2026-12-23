@@ -65,6 +65,9 @@ class BuildingParams:
         0.15, "Thickness", "How far the outside walls reach below the floor", 0.0, 1.5
     )
     ceiling: bool = setting(True, "Ceiling", "Add a ceiling to every room", unit="NONE")
+    vaulted: bool = setting(
+        False, "Follow Roof", "The ceiling follows the slopes of the roof", unit="NONE"
+    )
     roof: str = setting("HIP", "Roof", "Shape of the roof", unit="NONE", items=ROOFS)
     roof_pitch: float = setting(30.0, "Pitch", "Roof slope in degrees", 5.0, 60.0, "NONE")
     roof_overhang: float = setting(
@@ -112,7 +115,7 @@ class BuildingParams:
 
 
 ROOM_SETTINGS = (
-    "floor", "ceiling", "roof", "roof_pitch", "roof_overhang", "roof_thickness", "base_trim",
+    "floor", "ceiling", "vaulted", "roof", "roof_pitch", "roof_overhang", "roof_thickness", "base_trim",
     "base_size", "middle_trim", "middle_size", "middle_height", "crown_trim", "crown_size",
     "support", "support_size", "support_spacing", "wall_material", "floor_material",
     "ceiling_material", "trim_material", "roof_material", "pillar_material",

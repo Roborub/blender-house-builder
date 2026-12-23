@@ -100,6 +100,15 @@ opposite wall. Drag that edge up too, and they meet. The slopes belong to the wa
 follows when you move them. Not every mix of slopes can close, and then the edge turns red. The
 roof hangs over gables by its **Overhang**.
 
+![A window in a gable, and the room behind it with a ceiling that follows the roof](docs/attic.png)
+
+**Follow Roof**, below **Ceiling** under **Rooms and Roof**, opens a room up to the slopes. It can
+be on for one room and off for the next.
+
+Windows also go in gables. Move the window tool up there, and the window follows the mouse in
+height as well. With a flat ceiling it has to be above that ceiling, and its back is closed with a
+panel. With **Follow Roof** it can be anywhere, and shows inside the room too.
+
 Rooms keep their name and settings when walls move. A wall across a room cuts it in two, and
 the new room starts with the same settings. The list is that of the
 selected building, or of the one you are drawing. With none selected, the settings are those of

@@ -334,6 +334,7 @@ class Layout:
 
     def __init__(self, plan: Plan):
         self.source = plan
+        self.gables: dict = {}  # The Gable above a wall, once the roof is known.
         self.straight = len(plan.walls)
         plan, self.curves = plan.flattened()
         self.plan = plan

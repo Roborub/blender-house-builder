@@ -10,6 +10,7 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
+from .attic import carve
 from .building import PLAIN, add_roof, joined, roof_shape
 from .building_params import BuildingParams
 from .exterior_params import ExteriorParams, PorchParams
@@ -53,6 +54,7 @@ class Site:
     steps: list = field(default_factory=list)  # Middle and width of steps along the edges.
     outer: str = WALL  # Material of the outside walls.
     exterior: ExteriorParams = PLAIN
+    spaces: list = field(default_factory=list)  # Under the slopes in rooms. See attic.py.
 
     def low(self, p: Point) -> float:
         return self.height_below(p) if self.height_below else self.ground
@@ -216,6 +218,8 @@ def porch_parts(outline: list[Point], params: PorchParams, site: Site) -> dict[s
                 _pergola(parts["Railings"], deck, params, height)
             else:
                 _roof(parts["Roof"], deck, params, site, height)
+    if site.spaces:
+        parts["Roof"] = carve(parts["Roof"], site.spaces)
     looks = choices(params)
     looks[FLOOR] = looks[TRIM]  # Handrails.
     for mesh in parts.values():

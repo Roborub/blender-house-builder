@@ -18,7 +18,7 @@ ON_ROOF = ("Ceiling", "Roof", "RoofTrim", "Gables", "Gutters")  # Hides the room
 _MOVES = {
     "Walls": {WALL: "ExteriorWalls", FLOOR: "Floor", PLASTER: "Walls"},
     "Floor": {TRIM: "ExteriorTrim", FLOOR: "Floor"},
-    "Ceiling": {CEILING: "Ceiling"},
+    "Ceiling": {CEILING: "Ceiling", PLASTER: "Walls"},
     "Roof": {TRIM: "RoofTrim", WALL: "Gables", ROOF: "Roof"},
     "Supports": {WALL: "ExteriorWalls"},
     "Foundation": {TRIM: "ExteriorTrim"},

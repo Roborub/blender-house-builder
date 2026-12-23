@@ -6,9 +6,9 @@ import bpy
 from bpy_extras import view3d_utils
 from mathutils import Vector
 
-from .drawn import all_plans, find_building, plan_object, read_plan, rebuild
+from .drawn import all_plans, find_building, layout_of, plan_object, rebuild
 from .openings import aim
-from .plan import Layout, nearest_wall, segment_position
+from .plan import nearest_wall, segment_position
 
 NAVIGATION = {
     "MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "WHEELINMOUSE", "WHEELOUTMOUSE",
@@ -131,7 +131,7 @@ class ViewportTool:
             if not source.visible_get():
                 continue
             try:
-                layout = Layout(read_plan(source))
+                layout = layout_of(find_building(source))
             except ValueError:
                 continue
             origin, ray = self.ray(event, source.matrix_world)

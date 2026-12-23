@@ -7,7 +7,7 @@ to undo: without the window, the next build makes a whole wall again.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .guides import Mark, face_length, parts, strongest
 from .materials import FLOOR, PLASTER
@@ -27,6 +27,24 @@ class Opening:
     params: OpeningParams
     point: Point
     front: Point
+
+
+@dataclass(frozen=True)
+class Gable:
+    """The room for openings between the top of a wall and the roof."""
+
+    top: list[Point]  # The underside of the roof, in metres along the wall and up.
+    open: bool  # Whether the room behind it reaches up there too.
+
+    def height(self, u: float) -> float:
+        for (u0, z0), (u1, z1) in zip(self.top, self.top[1:]):
+            if u0 - 1e-6 <= u <= u1 + 1e-6 and u1 - u0 > 1e-6:
+                return z0 + (z1 - z0) * (u - u0) / (u1 - u0)
+        return 0.0
+
+    def lowest(self, u0: float, u1: float) -> float:
+        """The lowest that the roof is between two places."""
+        return min([self.height(u0), self.height(u1), *(z for u, z in self.top if u0 < u < u1)])
 
 
 @dataclass(frozen=True)
@@ -115,7 +133,13 @@ def _problem(layout: Layout, placed: Placed, others) -> str:
     if u0 - reserve < low - 1e-4 or u1 + reserve > high + 1e-4:
         return "It doesn't fit between the ends of the wall"
     if placed.z1 + EDGE > wall.height + 1e-4:
-        return "It is taller than the wall"
+        gable = layout.gables.get(placed.wall)
+        if gable is None:
+            return "It is taller than the wall"
+        if placed.z1 + max(EDGE, above) > gable.lowest(u0 - side, u1 + side) + 1e-4:
+            return "It doesn't fit under the roof"
+        if not gable.open and placed.z0 - max(EDGE, below) < wall.height - 1e-4:
+            return "It goes through the ceiling"
     for other in others:
         if other.wall != placed.wall:
             continue
@@ -180,7 +204,9 @@ def aim(layout: Layout, origin, ray) -> tuple[float, int, float, float | None, i
             t = -start / towards
             x, y, z = (o + r * t for o, r in zip(origin, ray))
             along = (x - a[0]) * d[0] + (y - a[1]) * d[1]
-            hit = t > 0 and 0 <= along <= length and 0 <= z <= wall.height
+            gable = layout.gables.get(i)
+            top = max(wall.height, gable.height(along)) if gable else wall.height
+            hit = t > 0 and 0 <= along <= length and 0 <= z <= top
             if hit and (best is None or t < best[0]):
                 best = (t, i, along, z, side)
         if ray[2] < -1e-6:
@@ -208,6 +234,20 @@ class Hole:
     levels: tuple[float, ...]  # Heights where the outline has corners on its box.
     middle: float | None  # Where a curve touches the top or bottom of the box.
     door: bool
+
+
+def raised(layout: Layout, params: OpeningParams, wall: int, centre: float, z: float,
+         grid: float) -> OpeningParams:
+    """A window with its middle at height ``z`` in a gable, or as close to that as it fits."""
+    gable, top = layout.gables[wall], layout.plan.walls[wall].height
+    side, below, above = Placed(params, wall, centre, 0).cover()
+    half = params.width / 2 + side
+    low = 0.0 if gable.open else top + max(EDGE, below)
+    high = gable.lowest(centre - half, centre + half) - max(EDGE, above) - params.height
+    bottom = z - params.height / 2
+    if grid > 0:
+        bottom = round(bottom / grid) * grid
+    return replace(params, bottom=round(max(low, min(bottom, high)), 4))
 
 
 def holes_on(plan: Plan, placed: list[Placed], side: tuple[int, int]) -> list[Hole]:

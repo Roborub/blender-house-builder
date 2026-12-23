@@ -13,7 +13,8 @@ from mathutils.bvhtree import BVHTree
 
 from . import exterior_objects as objects
 from .drawn import (
-    PART_KEY, all_plans, find_building, keep_open, plan_object, read_plan, rebuild, site_of,
+    PART_KEY, all_plans, find_building, keep_open, layout_of, plan_object, read_plan, rebuild,
+    site_of,
 )
 from .exterior_params import PorchParams
 from .fixtures import chimney_boxes, fireplace_boxes, vent_mesh
@@ -24,7 +25,7 @@ from .opening_objects import objects_of as openings_of
 from .opening_objects import read as read_opening
 from .openings import place
 from .overlay import draw_guides, draw_lines
-from .plan import Layout, segment_position
+from .plan import segment_position
 from .porch import decks, entry_of, moved_edge, nearest_edge
 from .snapping import snap
 from .solids import prism
@@ -648,6 +649,6 @@ def _box(matrix, outline, low, high, color):
 
 def _doors(building):
     """Where the doors of a storey are."""
-    layout = Layout(read_plan(plan_object(building)))
+    layout = layout_of(building)
     placed = place(layout, [read_opening(o) for o in openings_of(building)])
     return [p.point(layout.plan) for p in placed if p and p.params.kind == "DOOR" and not p.problem]

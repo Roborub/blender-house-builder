@@ -196,8 +196,11 @@ def add_ridge_vents(mesh: MeshData, roof: RoofEdge, params: ExteriorParams) -> N
         slab(mesh, profile, start, across, length - 0.3, roof.material)
 
 
-def add_gable_vents(mesh: MeshData, roof: RoofEdge, params: ExteriorParams) -> None:
-    """A framed vent with slats in the middle of every gable that is high enough."""
+def add_gable_vents(mesh: MeshData, roof: RoofEdge, params: ExteriorParams, tall=()) -> None:
+    """A framed vent with slats in the middle of every gable that is high enough.
+
+    There is none in a gable with a window, which ``tall`` has.
+    """
     if not params.gable_vent or not roof.slope:
         return
     for i, corners in roof.slopes:
@@ -208,7 +211,7 @@ def add_gable_vents(mesh: MeshData, roof: RoofEdge, params: ExteriorParams) -> N
         d = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
         peak = max(corners, key=lambda c: c[2])
         height = peak[2] * roof.slope
-        if height < 0.7:
+        if height < 0.7 or any(c.matches(a, (d[1], -d[0])) for c in tall):
             continue
         size = min(0.6, height * 0.36)
         u = (peak[0] - a[0]) * d[0] + (peak[1] - a[1]) * d[1]

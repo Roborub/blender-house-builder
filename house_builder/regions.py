@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass, field
 
 from .plan import Point, area, contains, crossing, segment_position
+from .polygons import convex_pieces
 
 WELD = 1e-3
 STEP_ANGLE = 0.05  # Edges that turn less than this count as one straight line.
@@ -182,3 +183,28 @@ def spread(points: list[Point], *reaches: list[float]):
 def _direction(a: Point, b: Point) -> Point:
     length = math.dist(a, b)
     return ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
+
+
+def joined(shape, hole):
+    """The shape with a cut that connects it to the hole, so that one outline is enough."""
+    pairs = sorted(
+        (math.dist(p, q), i, j) for i, p in enumerate(shape.points)
+        for j, q in enumerate(hole.points)
+    )
+    _, i, j = pairs[0]
+    order = [*range(j, len(hole.points)), *range(j)]
+    return Shape(
+        [*shape.points[:i + 1], *(hole.points[k] for k in order), hole.points[j],
+         *shape.points[i:]],
+        [*shape.beside[:i], None, *(hole.beside[k] for k in order), None, *shape.beside[i:]],
+        shape.holes,
+    )
+
+
+def pieces(shape: Shape) -> list:
+    """A shape as outlines without holes."""
+    if not shape.holes:
+        return [shape.points]
+    for hole in sorted(shape.holes, key=lambda h: -max(p[0] for p in h.points)):
+        shape = joined(shape, hole)
+    return convex_pieces(shape.points)
