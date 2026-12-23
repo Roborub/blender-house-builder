@@ -51,6 +51,7 @@ will do.
 | Remove Wall | Click walls to remove them, with their doors and windows |
 | Set Wall Size | Click walls to give them the panel's height and width |
 | Slope Roof | Cut the roof like a mesh, and drag walls and cuts up or down. See [Shape the roof](#shape-the-roof) |
+| Front Gable | Put a gable in front of the roof. See [Front gables](#front-gables) |
 
 While moving, Esc puts everything back. Otherwise it finishes, and Ctrl + Z undoes the last
 change.
@@ -96,7 +97,7 @@ cuts down, and the roof slopes from the cuts to them:
 | S | New cuts stop at the next cut, instead of going on to the other wall |
 | D | Draw a cut from one place to another, in any direction. It can stop anywhere |
 | G | Move the cut or point under the mouse sideways. Click to drop it |
-| F | A small front gable on the wall under the mouse. Move it with G on its ridge |
+| F | A front gable on the wall under the mouse. Change it with [Front Gable](#front-gables) |
 | Hold Ctrl | The whole roof while dragging a wall, only one point while dragging a cut, no guides while cutting |
 | Hold Shift | No snapping. Otherwise heights go in steps of 5 cm, or level with another point |
 | Type a number, then Enter | An exact height |
@@ -110,6 +111,26 @@ Doors and windows that no longer fit are pointed out. A roof that leans on the f
 as a flat top, and so does a gable roof around a courtyard.
 
 ![A front gable, a garage with a lower roof, a room with a flat ceiling, and a roof around a courtyard](docs/roofs.png)
+
+### Front gables
+
+**Front Gable** puts gables in front of a roof that slopes up from a wall. Drag along the wall from
+one side of the gable to the other. A click makes one as wide and steep as the last.
+
+| Mouse or key | What it does |
+| --- | --- |
+| Drag a lower corner | Makes it wider or narrower. The other corner stays |
+| Drag the top | Makes it steeper or flatter. Whole degrees, or like the other slopes |
+| Drag its wall or an edge | Moves it along the wall |
+| A number, then Enter | An exact width, or degrees while you drag the top |
+| X | Removes the gable under the mouse |
+| A | Back to the automatic roof |
+
+A gable ends at the ridge of the roof behind it at the latest, and stays clear of other gables. It
+follows when that roof changes or its wall moves. A roof that leans on the floor above needs a
+slope from **Slope Roof** first.
+
+![Two front gables with a shed dormer between them](docs/front-gables.png)
 
 Two settings under **Rooms and Roof** go with it:
 
@@ -361,7 +382,7 @@ baked light, so **Generate Lightmap UVs** can stay off.
 | `house_builder/supports.py` | What carries overhangs |
 | `house_builder/exterior_params.py` | Every setting of the outside |
 | `house_builder/foundation.py`, `siding.py`, `eaves.py` | Foundation and steps, boards on the walls, and what hangs from the roof |
-| `house_builder/shape.py`, `shaped_roof.py`, `slope_mode.py` | Roofs with cuts: their shape, their faces, and the tool |
+| `house_builder/shape.py`, `shaped_roof.py`, `slope_mode.py`, `front_mode.py` | Roofs with cuts and front gables: their shape, their faces, and the tools |
 | `house_builder/attic.py`, `dormers.py` | Windows in gables, rooms under the slopes, and dormers |
 | `house_builder/porch.py`, `fixtures.py` | Porches and balconies, and vents, fireplaces and chimneys |
 | `house_builder/parts.py`, `solids.py` | Which faces go into which object, and simple closed shapes |

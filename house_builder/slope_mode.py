@@ -15,14 +15,13 @@ from .guides import Mark, Span, parts, strongest
 from .overlay import draw_guides, draw_lines, is_imperial
 from .plan import MERGE_DISTANCE, segment_position
 from .shape import (
-    LOWEST, all_sheets, flattened, hit, slid, stop_at, with_cut, with_gable, with_heights,
+    LOWEST, all_sheets, flattened, hit, sheets_of, slid, stop_at, with_cut, with_heights,
     with_point_at, without_cut, without_shape,
 )
 from .wall_edit import Edit
 
 POINT_PIXELS, LINE_PIXELS, EDGE_PIXELS = 13, 8, 16
 SHAPE_KEYS = {"A", "D", "DEL", "F", "G", "S", "T", "X"}
-GABLE_WIDTH = 3.0
 LEVEL_PIXELS = 9  # From how far away other heights pull.
 STEP = 0.05
 HIGHEST = 30.0
@@ -44,7 +43,7 @@ class SlopeMode:
     drawing = None  # A cut between two places: where it starts, and where the mouse is.
 
     def clear_shape(self):
-        self.sheet = self.part = self.cut = self.old = None
+        self.sheet = self.part = self.cut = self.old = self.shown = None
 
     def press_key(self, event):
         """The keys for cuts, while nothing is held."""
@@ -277,24 +276,11 @@ class SlopeMode:
             self.clear_shape()
 
     def add_gable(self):
-        """A small gable in front of the roof, with the ridge going into the slope behind it."""
+        """A gable in front of the roof. The Front Gable mode changes it."""
         building = bpy.data.collections.get(self.building) if self.building else None
         if not building or not self.part or self.part["kind"] != "WALL" or self.message:
             return
-        spot = self.cut["spot"] if self.cut else self.part["spot"][:2]
-        side = [self.sheet.points[i] for i in self.part["points"]]
-        a, b = side[0], side[-1]
-        length = math.dist(a[:2], b[:2])
-        inner = (spot[0] - (b[1] - a[1]) / length * 0.02, spot[1] + (b[0] - a[0]) / length * 0.02)
-        plane = self.sheet.plane_at(inner)
-        steep = 0.0 if plane is None else math.degrees(
-            math.atan(math.hypot(*self.sheet.planes[plane][1:])))
-        plan = with_gable(self.plan, self.sheet, spot, GABLE_WIDTH, max(steep, 20.0))
-        if plan is None:
-            self.told = "A front gable needs a level wall with a slope behind it, and room beside it"
-        else:
-            self.change(building, plan)
-            self.clear_shape()
+        self.add_front(building, self.cut["spot"] if self.cut else self.part["spot"][:2])
 
     def level_roof(self):
         """A flat roof at the top of the walls, to start again without the hips and ridges."""
@@ -603,10 +589,14 @@ class SlopeMode:
                 building = find_building(source).name
                 held = self.held and building == self.building
                 try:
-                    sheets = all_sheets(self.held["edit"].plan if held and self.held["edit"]
-                                        else shaped_plan(find_building(source), read_plan(source)))
+                    plan = self.held["edit"].plan if held and self.held["edit"] else (
+                        shaped_plan(find_building(source), read_plan(source)))
+                    sheets, shaped = all_sheets(plan), sheets_of(plan)
                 except ValueError:
                     continue
+                for sheet in shaped:
+                    for fitted in sheet.fronts.values():
+                        self.draw_front(source.matrix_world, fitted, SHAPE_COLOR, 1.5, 0)
                 for sheet in sheets:
                     self.draw_cuts(source.matrix_world, sheet)
         building = bpy.data.collections.get(self.building) if self.building else None

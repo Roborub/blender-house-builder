@@ -7,7 +7,8 @@ from dataclasses import dataclass, replace
 
 from .guides import nearest
 from .openings import Opening
-from .plan import MERGE_DISTANCE, Apart, Fold, Layout, Loop, Plan, Point, Wall, crossing, lerp
+from .plan import MERGE_DISTANCE, Apart, Fold, Front, Layout, Loop, Plan, Point, Wall
+from .plan import crossing, lerp
 from .plan import nearest_wall, segment_position
 
 PARALLEL = 1e-3  # Sine of the angle below which walls count as one straight line.
@@ -34,6 +35,7 @@ class Edit:
         for a, b, wall in self.extra:
             plan.add_wall(a, b, wall.height, wall.thickness, wall.slope)
         plan.apart = [Apart(room.spot) for room in self.plan.apart]
+        plan.fronts = [self._carry_front(front) for front in self.plan.fronts]
         radii = {}
         for point, radius in (self.plan.curves if self.curves is None else self.curves).items():
             for wall, ends in zip(self.plan.walls, self.ends):
@@ -48,6 +50,29 @@ class Edit:
         plan.folds = [self._follow(fold) for fold in self.plan.folds]
         plan.curve_steps = self.plan.curve_steps
         return plan
+
+    def _carry_front(self, front: Front) -> Front:
+        """A gable still on its wall, as far from the end that stayed as before."""
+        for index, (wall, new) in enumerate(zip(self.plan.walls, self.ends)):
+            old = self.plan.ends(wall)
+            along, away = segment_position(front.spot, *old)
+            if away > MERGE_DISTANCE or not 0 <= along <= math.dist(*old):
+                continue
+            if old == new or math.dist(*new) < 1e-6:
+                return front
+            before, after = _direction(*old), _direction(*new)
+            if index in self.moved:
+                n = _normal(before)
+                shift = _dot(_minus(new[0], old[0]), n)
+                spot = (front.spot[0] + n[0] * shift, front.spot[1] + n[1] * shift)
+            else:
+                end = 0 if old[0] == new[0] else 1
+                along = _dot(_minus(front.spot, old[end]), before)
+                spot = (new[end][0] + after[0] * along, new[end][1] + after[1] * along)
+            n = _normal(after)
+            inward = n if _dot(front.inward, _normal(before)) > 0 else (-n[0], -n[1])
+            return replace(front, spot=spot, inward=inward)
+        return front
 
     def _follow(self, fold: Fold) -> Fold:
         """A cut in the roof with the ends that were at a corner still there."""

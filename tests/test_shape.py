@@ -16,7 +16,7 @@ from house_builder.opening_params import DOOR, WINDOW, design
 from house_builder.openings import Opening, place
 from house_builder.plan import Layout, Plan, area
 from house_builder.shape import (
-    LOWEST, all_sheets, flattened, sheets_of, slid, stop_at, with_cut, with_gable, with_heights,
+    LOWEST, all_sheets, flattened, front_at, sheets_of, slid, stop_at, with_cut, with_heights,
     with_own_roof, with_point_at, without_cut, without_shape,
 )
 from house_builder.wall_edit import move_wall
@@ -306,12 +306,6 @@ def test_cuts_slide_sideways():
     assert sheets_of(moved)[0].height((2, 4)) == pytest.approx(2.7)
     check(moved)
     assert slid(plan, sheet, 0, (-4.0, 0.0)) is None
-    gable = with_gable(started(draw(HOUSE), "GABLE"), sheets_of(started(draw(HOUSE), "GABLE"))[0],
-                       (4.5, 0), 3.0, 30.0)
-    (sheet,) = sheets_of(gable)
-    both = slid(gable, sheet, 1, (1.5, 0.0))  # The ridge takes the whole gable along.
-    assert sorted(f.points[0][0] for f in both.folds[1:]) == pytest.approx([4.5, 6.0, 7.5])
-    check(both)
 
 
 # Starting from the roof that is there
@@ -346,17 +340,62 @@ def test_roofs_that_stay_as_they_are():
     assert not flat.folds and {p[2] for p in sheets_of(flat)[0].points} == {2.7}
 
 
-def test_a_small_front_gable_on_a_plain_house():
-    for roof in ("HIP", "GABLE"):
-        plan = started(draw(HOUSE), roof)
-        (sheet,) = sheets_of(plan)
-        gable = with_gable(plan, sheet, (4.5, 0), 3.0, 40.0)
-        assert len(gable.folds) == len(plan.folds) + 3
-        layout = check(gable, roof=roof)
-        assert layout.gables[0].height(4.5) == pytest.approx(2.7 + 1.5 * 0.8391, abs=1e-3)
-        assert with_gable(gable, sheets_of(gable)[0], (4.5, 6), 2.0, 30.0)
+WIDE = [(0, 0), (12, 0), (12, 9), (0, 9)]
+
+
+def fronted(plan, *specs):
+    """Gables on the south wall: their middle, width and pitch."""
+    plan = plan.copy()
+    (sheet,) = all_sheets(plan)
+    plan.fronts = [front_at(sheet, (x, 0), width, pitch) for x, width, pitch in specs]
+    return plan
+
+
+@pytest.mark.parametrize("roof", ["HIP", "GABLE"])
+def test_two_front_gables_as_in_the_photo(roof):
+    plan = started(draw(WIDE, thickness=0.2), roof)
+    plan.add_wall((7, 0), (7, 9), 2.7, 0.12)
+    house = fronted(plan, (7.4, 5.0, 43), (2.8, 4.0, 35))
+    big, small = sheets_of(house)[0].fronts.values()
+    assert (big.width, small.width) == pytest.approx((5.0, 4.0))
+    assert big.top == pytest.approx(2.7 + 2.5 * 0.9325, abs=1e-3) and small.pitch == pytest.approx(35)
+    layout = check(house, roof=roof)
+    window = replace(design(WINDOW, "COLONIAL"), width=0.8, height=0.9, bottom=2.8)
+    assert not place(layout, [Opening(window, (7.6, 0), (0, -1))])[0].problem
+
+
+def test_front_gables_fit_the_roof():
+    plan = started(draw(WIDE), "GABLE")
+    ridge = 2.7 + 4.5 * 0.57735
+    steep = fronted(plan, (6, 5, 70))  # No higher than the ridge, which it meets.
+    (front,) = sheets_of(steep)[0].fronts.values()
+    assert front.top == pytest.approx(ridge, abs=1e-3) and front.end == pytest.approx((6, 4.5))
+    check(steep, roof="GABLE")
+    beside = sheets_of(fronted(plan, (3, 8, 40), (9, 8, 40)))[0].fronts
+    assert all(f.width < 8 for f in beside.values())
+    check(fronted(plan, (3, 6, 40), (9, 6, 40)), roof="GABLE")
+    # The main roof can change afterwards, and the gables still meet it.
+    house = fronted(plan, (6, 4, 40))
+    (sheet,) = all_sheets(house)
+    higher = with_heights(house, sheet, {i: 7.0 for i in sheet.cuts[0]})
+    assert sheets_of(higher)[0].fronts[0].end[1] < sheets_of(house)[0].fronts[0].end[1]
+    check(higher, roof="GABLE")
+    lower = with_heights(house, sheet, {i: 1.5 for i, p in enumerate(sheet.points) if p[1] == 0})
+    assert sheets_of(lower)[0].fronts[0].base == pytest.approx(1.5)
+    check(lower, roof="GABLE")
     flat = draw(HOUSE)
-    assert with_gable(flat, all_sheets(flat)[0], (4.5, 0), 3.0, 40.0) is None
+    assert not sheets_of(fronted(with_cut(flat, (3, 0), (3, 6)), (6, 2, 40)))[0].fronts
+    assert not without_shape(house).fronts and not flattened(house, sheet).fronts
+
+
+def test_front_gables_go_along_with_their_wall():
+    plan = fronted(started(draw(WIDE), "GABLE"), (6, 4, 40))
+    south = next(i for i, w in enumerate(plan.walls) if {p[1] for p in plan.ends(w)} == {0})
+    moved = move_wall(plan, south, -1.0).result()
+    assert abs(moved.fronts[0].spot[1]) == pytest.approx(1) and moved.fronts[0].width == 4
+    again = Plan.from_walls(moved.points, moved.walls, moved.curves, moved.tops, moved.folds,
+                            moved.apart, moved.fronts)
+    assert again.fronts == moved.fronts
 
 
 # Roofs of their own

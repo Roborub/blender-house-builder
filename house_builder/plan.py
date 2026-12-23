@@ -39,6 +39,16 @@ class Fold:
     loose: tuple[bool, bool] = (False, False)
 
 
+@dataclass(frozen=True)
+class Front:
+    """A gable on an outside wall, in front of the slope behind it."""
+
+    spot: Point  # The middle of it, on the wall.
+    inward: Point  # Into the house, straight across the wall.
+    width: float
+    pitch: float  # In degrees.
+
+
 @dataclass
 class Apart:
     """A room with a roof of its own: a place in it, and corners at a height of their own."""
@@ -93,9 +103,11 @@ class Plan:
     tops: dict[int, float] = field(default_factory=dict)  # Corners at a height of their own.
     folds: list[Fold] = field(default_factory=list)
     apart: list[Apart] = field(default_factory=list)  # The other rooms share their roofs.
+    fronts: list[Front] = field(default_factory=list)
 
     @classmethod
-    def from_walls(cls, points, walls, curves=None, tops=None, folds=(), apart=()) -> "Plan":
+    def from_walls(cls, points, walls, curves=None, tops=None, folds=(), apart=(),
+                   fronts=()) -> "Plan":
         """Clean up loose walls: merge close points and split walls where they meet."""
         plan = cls()
         for w in walls:
@@ -104,6 +116,7 @@ class Plan:
         plan.curve_at({points[i]: r for i, r in (curves or {}).items() if i in used})
         plan.top_at({points[i]: z for i, z in (tops or {}).items() if i in used})
         plan.folds = list(folds)
+        plan.fronts = list(fronts)
         for room in apart:
             plan.apart.append(Apart(room.spot))
             plan.top_at({points[i]: z for i, z in room.tops.items() if i in used}, len(plan.apart))
@@ -130,7 +143,7 @@ class Plan:
     def copy(self) -> "Plan":
         return Plan(list(self.points), list(self.walls), dict(self.curves), self.curve_steps,
                     dict(self.tops), list(self.folds),
-                    [Apart(a.spot, dict(a.tops)) for a in self.apart])
+                    [Apart(a.spot, dict(a.tops)) for a in self.apart], list(self.fronts))
 
     def ends(self, wall: Wall) -> tuple[Point, Point]:
         return self.points[wall.a], self.points[wall.b]

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 from collections import Counter
+from dataclasses import asdict
 
 import bmesh
 import bpy
@@ -33,7 +34,7 @@ from .meshes import (
 from .meshdata import MeshData
 from .openings import place
 from .parts import OBJECTS, ON_ROOF, divide, hull_object, merge
-from .plan import Apart, Fold, Layout, Plan, Wall, contains
+from .plan import Apart, Fold, Front, Layout, Plan, Wall, contains
 from .porch import Site, porch_collision, porch_parts
 from .properties import write_params
 from .shape import all_sheets, has_shape, inner_point, with_own_roof, without_shape
@@ -46,6 +47,7 @@ PART_KEY = "house_builder_part"
 HEIGHT, THICKNESS, SLOPE = "wall_height", "wall_thickness", "wall_slope"
 CURVE = "curve_radius"  # Stored on the plan's points. 0 is a sharp corner.
 TOP = "wall_top"  # The same, for corners that went up or down. 0 is as high as the walls.
+FRONTS = "house_builder_fronts"  # The gables in front of the roof.
 APART = "house_builder_apart"  # The rooms with a roof of their own, in the same way.
 SHAPED = "house_builder_shaped"  # Whether the roof was shaped by hand.
 FOLDS = "house_builder_folds"  # The cuts in the roof, as JSON on the plan object.
@@ -238,6 +240,8 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
     for room in json.loads(obj.get(APART, "[]")):
         plan.apart.append(Apart(tuple(room["spot"])))
         plan.top_at({(x, y): z for x, y, z in room["tops"]}, len(plan.apart))
+    plan.fronts = [Front(tuple(f["spot"]), tuple(f["inward"]), f["width"], f["pitch"])
+                   for f in json.loads(obj.get(FRONTS, "[]"))]
     plan.curve_steps = obj.house_builder.curve_steps
     return plan
 
@@ -259,6 +263,7 @@ def write_plan(obj, plan: Plan) -> None:
     obj[APART] = json.dumps([
         {"spot": room.spot, "tops": [(*plan.points[i], z) for i, z in room.tops.items()]}
         for room in plan.apart])
+    obj[FRONTS] = json.dumps([asdict(front) for front in plan.fronts])
     openings.number_walls(mesh)
     mesh.update()
 
