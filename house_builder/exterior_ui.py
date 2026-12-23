@@ -13,7 +13,6 @@ from .exterior_params import (
     ExteriorParams, FireplaceParams, PorchParams, StepParams, VentParams,
 )
 from .exterior_tool import TOOLS, HOUSE_OT_exterior
-from .material_ui import draw_material
 from .properties import blender_property, read_params
 from .state import is_paused
 from .storeys import ground, number
@@ -91,72 +90,59 @@ class HOUSE_PT_exterior(bpy.types.Panel):
         owner = plan_object(ground(building)) if building else context.scene
         layout.label(text="Whole house" if building else "For new buildings",
                      icon="HOME" if building else "ADD")
-        draw_house(layout, owner.house_builder_exterior,
-                   owner.house_builder if building else owner.house_builder_new)
+        draw_house(layout, owner.house_builder_exterior)
 
 
 def _column(layout, settings, *names):
     column = layout.column(align=True)
     for name in names:
-        if name.endswith("material"):
-            draw_material(column, settings, name)
-        else:
-            column.prop(settings, name)
-    return column
+        column.prop(settings, name)
 
 
-def draw_house(layout, s, building) -> None:
+def draw_house(layout, s) -> None:
     if s.foundation == "NONE":
         _column(layout, s, "foundation")
     else:
         _column(layout, s, "foundation", "foundation_height",
-                "foundation_ledge" if s.foundation == "SOLID" else "pier_spacing",
-                "foundation_material")
+                "foundation_ledge" if s.foundation == "SOLID" else "pier_spacing")
     _column(layout, s, "door_steps")
-    column = _column(layout, s, "siding", *(("siding_size",) if s.siding != "NONE" else ()))
-    draw_material(column, building, "outside_material")
+    _column(layout, s, "siding", *(("siding_size",) if s.siding != "NONE" else ()))
     _column(layout, s, "corner_boards", *(("corner_width",) if s.corner_boards else ()))
     spaced = s.eaves not in {"BOXED", "CORNICE"}
-    _column(layout, s, "eaves", *(("eaves_spacing",) if spaced else ()), "trim_material")
-    _column(layout, s, "gutters", *(("downspouts",) if s.gutters else ()), "gutter_material")
+    _column(layout, s, "eaves", *(("eaves_spacing",) if spaced else ()))
+    _column(layout, s, "gutters", *(("downspouts",) if s.gutters else ()))
     _column(layout, s, "ridge_vent", "gable_vent")
 
 
 def draw_porch(layout, s, upstairs: bool) -> None:
-    _column(layout, s, "deck_material")
-    if upstairs:
-        _column(layout, s, "support")
-    else:
-        _column(layout, s, "base", "base_material")
-    _column(layout, s, "railing", *(("railing_height",) if s.railing != "NONE" else ()),
-            "trim_material")
+    _column(layout, s, "support" if upstairs else "base")
+    _column(layout, s, "railing", *(("railing_height",) if s.railing != "NONE" else ()))
     if s.roof == "NONE":
         _column(layout, s, "roof")
         return
     sloped = ("roof_pitch",) if s.roof in {"SHED", "HIP", "GABLE"} else ()
-    covered = ("roof_material",) if s.roof != "PERGOLA" else ()
-    _column(layout, s, "roof", "roof_height", *sloped, "roof_overhang", *covered)
-    _column(layout, s, "posts", "post_size", "post_spacing", "post_material")
+    _column(layout, s, "roof", "roof_height", *sloped, "roof_overhang")
+    _column(layout, s, "posts", "post_size", "post_spacing")
 
 
 def draw_steps(layout, s, _upstairs: bool) -> None:
-    _column(layout, s, "width", "tread", "riser", "landing", "material")
+    _column(layout, s, "width", "tread", "riser", "landing")
     _column(layout, s, "railing", *(("railing_height",) if s.railing != "NONE" else ()))
 
 
 def draw_vent(layout, s, _upstairs: bool) -> None:
-    _column(layout, s, "shape", "size", "height", "material")
+    _column(layout, s, "shape", "size", "height")
 
 
 def draw_fireplace(layout, s, _upstairs: bool) -> None:
-    _column(layout, s, "width", "depth", "opening_width", "opening_height", "hearth", "material")
+    _column(layout, s, "width", "depth", "opening_width", "opening_height", "hearth")
     _column(layout, s, "mantel", "mantel_height", "full_height")
     if s.chimney == "NONE":
         _column(layout, s, "chimney")
     else:
         _column(layout, s, "chimney", "chimney_width",
                 *(("chimney_depth",) if s.chimney == "OUTSIDE" else ()), "chimney_extra", "cap",
-                "pots", "chimney_material")
+                "pots")
 
 
 DRAW = {"PORCH": draw_porch, "STEPS": draw_steps, "VENT": draw_vent, "FIREPLACE": draw_fireplace}

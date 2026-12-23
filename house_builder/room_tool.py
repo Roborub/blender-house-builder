@@ -7,7 +7,7 @@ import bpy
 from . import room_records
 from .drawn import all_plans, find_building, keep_open
 from .overlay import draw_room
-from .viewport_tool import NAVIGATION, ViewportTool, is_tool_running
+from .viewport_tool import NAVIGATION, ViewportTool, is_tool_running, running_tool
 
 
 class HOUSE_OT_pick_room(ViewportTool, bpy.types.Operator):
@@ -91,3 +91,17 @@ class HOUSE_OT_pick_room(ViewportTool, bpy.types.Operator):
             source = bpy.data.objects[self.found[0]]
             if self.found[1] < len(source.house_builder.rooms):
                 draw_room(source, self.room(), 0.15)
+
+
+def draw_rooms(layout, context, settings):
+    """The rooms of a storey in a panel. Returns the settings to show below: one room's or all."""
+    if not settings.rooms:
+        return settings
+    layout.template_list("HOUSE_UL_rooms", "", settings, "rooms", settings, "active_room",
+                         rows=min(6, max(3, len(settings.rooms))))
+    picking = isinstance(running_tool(context), HOUSE_OT_pick_room)
+    layout.operator(HOUSE_OT_pick_room.bl_idname, icon="EYEDROPPER", depress=picking)
+    row = layout.row()
+    row.use_property_split = False
+    row.prop(settings, "room_scope", expand=True)
+    return room_records.active(settings) or settings

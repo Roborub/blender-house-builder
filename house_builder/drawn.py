@@ -21,6 +21,7 @@ from .building import (
 )
 from .building_params import WallSettings
 from .exterior_params import ExteriorParams
+from .looks import add_prefixes
 from .materials import WALL, choice
 from .meshes import SMOOTH_ANGLE, ROLE_KEY, add_surface, new_mesh, remove, smooth, swap_mesh, with_role
 from .openings import place
@@ -225,6 +226,8 @@ def write_plan(obj, plan: Plan) -> None:
 
 def rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
     """Regenerate a storey, and what it changes above and below. See _rebuild."""
+    if not draft:
+        add_prefixes()
     _rebuild(collection, plan, draft)
     if draft:
         return

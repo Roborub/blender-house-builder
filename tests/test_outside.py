@@ -59,9 +59,9 @@ def one(building, kind):  # noqa: F811
 def test_everything_starts_with_the_first_material(building):  # noqa: F811
     names = {name: used(o) for name, o in parts(building).items()}
     assert names == {
-        "Walls": ["Wall_1"], "ExteriorWalls": ["ExteriorWall_1"], "Floor": ["Floor_1"],
-        "Ceiling": ["Ceiling_1"], "Roof": ["Roof_1"], "RoofTrim": ["Trim_1"], "Trim": ["Trim_1"],
-        "Foundation": ["Foundation_1"],
+        "Walls": ["homebuilder_Wall_1"], "ExteriorWalls": ["homebuilder_ExteriorWall_1"], "Floor": ["homebuilder_Floor_1"],
+        "Ceiling": ["homebuilder_Ceiling_1"], "Roof": ["homebuilder_Roof_1"], "RoofTrim": ["homebuilder_Trim_1"], "Trim": ["homebuilder_Trim_1"],
+        "Foundation": ["homebuilder_Foundation_1"],
     }
     second = new_building(Matrix())
     rebuild(second, draw(SQUARE))
@@ -75,40 +75,53 @@ def test_a_second_wall_material(building):  # noqa: F811
     ops = bpy.ops.house_builder
     ops.add_material(kind="Wall", owner=source.name, path=room.path_from_id(),
                      setting="wall_material")
-    assert room.wall_material.name == "Wall_2" and settings.rooms[0].wall_material is None
-    assert used(parts(building)["Walls"]) == ["Wall_1", "Wall_2"]
+    assert room.wall_material.name == "homebuilder_Wall_2" and settings.rooms[0].wall_material is None
+    assert used(parts(building)["Walls"]) == ["homebuilder_Wall_1", "homebuilder_Wall_2"]
     # The user can rename all of them.
-    room.wall_material.name = "Bathroom / Tiles"
-    looks.first("Wall").name = "Plaster"
+    room.wall_material.house_builder_name = "Bathroom / Tiles"
+    looks.first("Wall").name = "Plaster"  # Outside the panel, so the prefix comes back.
     rebuild(building)
-    assert used(parts(building)["Walls"]) == ["Bathroom / Tiles", "Plaster"] or (
-        used(parts(building)["Walls"]) == ["Plaster", "Bathroom / Tiles"])
-    assert "Wall_1" not in bpy.data.materials
+    assert set(used(parts(building)["Walls"])) == {
+        "homebuilder_Bathroom / Tiles", "homebuilder_Plaster"}
+    assert room.wall_material.house_builder_name == "Bathroom / Tiles"
+    assert "homebuilder_Wall_1" not in bpy.data.materials
     # For all rooms at once.
     settings.wall_material = room.wall_material
-    assert used(parts(building)["Walls"]) == ["Bathroom / Tiles"]
+    assert used(parts(building)["Walls"]) == ["homebuilder_Bathroom / Tiles"]
     # Choosing the first one by hand is the same as choosing none.
     settings.wall_material = looks.first("Wall")
-    assert used(parts(building)["Walls"]) == ["Plaster"]
+    assert used(parts(building)["Walls"]) == ["homebuilder_Plaster"]
     # The next number, also without a place to use it.
     ops.add_material(kind="Wall")
-    assert "Wall_2" in bpy.data.materials
+    assert "homebuilder_Wall_2" in bpy.data.materials
 
 
 def test_a_deleted_material_falls_back(building):  # noqa: F811
     settings = plan_object(building).house_builder
     settings.outside_material = looks.add("ExteriorWall")
-    assert used(parts(building)["ExteriorWalls"]) == ["ExteriorWall_2"]
+    assert used(parts(building)["ExteriorWalls"]) == ["homebuilder_ExteriorWall_2"]
     bpy.data.materials.remove(settings.outside_material)
     rebuild(building)
-    assert used(parts(building)["ExteriorWalls"]) == ["ExteriorWall_1"]
+    assert used(parts(building)["ExteriorWalls"]) == ["homebuilder_ExteriorWall_1"]
 
 
 def test_materials_from_older_files_get_the_new_names(addon):  # noqa: F811
     old = bpy.data.materials.new("M_House_Plaster")
     building = new_building(Matrix())  # noqa: F811
     rebuild(building, draw(SQUARE))
-    assert old.name == "Wall_1" and parts(building)["Walls"].data.materials[0] == old
+    assert old.name == "homebuilder_Wall_1" and parts(building)["Walls"].data.materials[0] == old
+
+
+def test_materials_without_the_prefix_get_it(building, tmp_path):  # noqa: F811
+    """Files from version 0.8.0 have Wall_1. The user's own materials stay as they are."""
+    looks.first("Wall").name = "Wall_1"
+    own = bpy.data.materials.new("Wall_1 of mine")
+    own.use_fake_user = True
+    path = str(tmp_path / "old.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert used(bpy.data.objects["Building_Walls"]) == ["homebuilder_Wall_1"]
+    assert "Wall_1 of mine" in bpy.data.materials and "Wall_1" not in bpy.data.materials
 
 
 def test_changing_the_design_keeps_the_materials(building):  # noqa: F811
@@ -116,8 +129,8 @@ def test_changing_the_design_keeps_the_materials(building):  # noqa: F811
     settings = door.house_builder_door
     settings.door_material = looks.add("Door")
     settings.design = "SHAKER"
-    assert settings.door_material.name == "Door_2"
-    assert "Door_2" in used(door.children[0])
+    assert settings.door_material.name == "homebuilder_Door_2"
+    assert "homebuilder_Door_2" in used(door.children[0])
 
 
 # Outside
@@ -232,8 +245,8 @@ def test_shutters_are_outside(building):  # noqa: F811
         window = add(building, WINDOW, "COLONIAL", (2, 0), front)
         window.house_builder_window.shutters = "LOUVERED"
         bpy.context.view_layer.update()
-        assert "Shutter_1" in used(window)
-        slot = used(window).index("Shutter_1")
+        assert "homebuilder_Shutter_1" in used(window)
+        slot = used(window).index("homebuilder_Shutter_1")
         ys = [(window.matrix_world @ window.data.vertices[v].co).y - 3
               for p in window.data.polygons if p.material_index == slot for v in p.vertices]
         assert max(ys) < -0.07
@@ -275,8 +288,8 @@ def test_rooms_as_separate_objects(building, tmp_path, engine):  # noqa: F811
         both = [found[f"Building_{room}_{part}"] for room in ("Kitchen", "Bathroom")]
         assert all(len(o.data.materials) == 1 for o in both)
         assert sum(len(p.vertices) - 2 for o in both for p in o.data.polygons) == triangles[part]
-    assert used(found["Building_Kitchen_Walls"]) == ["Wall_1"]
-    assert used(found["Building_Bathroom_Walls"]) == ["Wall_2"]
+    assert used(found["Building_Kitchen_Walls"]) == ["homebuilder_Wall_1"]
+    assert used(found["Building_Bathroom_Walls"]) == ["homebuilder_Wall_2"]
     kitchen, bathroom = (world_box(found[f"Building_{r}_Floor"]) for r in ("Kitchen", "Bathroom"))
     assert kitchen[4] < bathroom[1] or bathroom[4] < kitchen[1]
     assert {"Building_ExteriorWalls", "Building_Roof", "Building_Porch"} <= set(found)
@@ -297,7 +310,7 @@ def test_exported_materials_are_shared(building, tmp_path, engine):  # noqa: F81
     found = load(path)
     shown = {m.name for o in found.values() if "Collision" not in o.name and "UCX" not in o.name
              for m in o.data.materials}
-    assert shown and all(name.endswith("_1") for name in shown)
+    assert shown and all(name.startswith("homebuilder_") and name.endswith("_1") for name in shown)
     # The ground is at zero, and everything is where it was.
     assert min(world_box(o)[2] for o in found.values()) == pytest.approx(0, abs=1e-3)
 

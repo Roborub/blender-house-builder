@@ -8,7 +8,6 @@ import bpy
 from bpy.props import PointerProperty
 
 from .drawn import find_building, rebuild
-from .material_ui import draw_material
 from .properties import blender_property, read_params
 from .stair_objects import find_stairs
 from .stair_params import StairParams
@@ -75,9 +74,6 @@ class HOUSE_PT_stairs(bpy.types.Panel):
             column.prop(settings, "railing_left")
             column.prop(settings, "railing_right")
             column.prop(settings, "railing_top")
-        column = layout.column(align=True)
-        for key in ("step_material", "side_material", "trim_material"):
-            draw_material(column, settings, key)
 
 
 CLASSES = (HouseStairSettings, HOUSE_OT_place_stairs, HOUSE_PT_stairs)
