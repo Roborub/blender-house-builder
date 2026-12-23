@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 
 from .guides import nearest
 from .openings import Opening
-from .plan import Plan, Point, Wall, crossing, lerp, nearest_wall, segment_position
+from .plan import Layout, Loop, Plan, Point, Wall, crossing, lerp, nearest_wall, segment_position
 
 PARALLEL = 1e-3  # Sine of the angle below which walls count as one straight line.
 FLAT = 0.2  # Below this, a wall can't slide along its neighbour without running far off.
@@ -248,3 +248,14 @@ def snap_split(plan: Plan, index: int, along: float, reach: float, grid: float) 
         along = round(along / grid) * grid
     along = min(max(along, space), length - space)
     return lerp(*plan.ends(wall), along / length)
+
+
+def walls_of_room(layout: Layout, room: Loop) -> set[int]:
+    """The walls that go away with a room: all but those that another room needs."""
+    rooms = {id(r) for r in layout.rooms if r is not room}
+    gone = {i for i, side in room.sides if id(layout.loop_of[(i, 1 - side)]) not in rooms}
+    for loop in layout.outsides:  # Walls that stand loose in the room.
+        alone = all(r.component != loop.component for r in layout.rooms)
+        if alone and layout.enclosing_room(loop) is room:
+            gone |= {i for i, _ in loop.sides}
+    return {i for i in gone if i < layout.straight}

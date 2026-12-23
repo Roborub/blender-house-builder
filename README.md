@@ -71,6 +71,9 @@ Every closed loop of walls becomes a room in the list under **Rooms and Roof**. 
 there, or use **Pick Room** and click it in the viewport, to highlight it. Double-click its
 name to rename it.
 
+**Remove Room** takes away the highlighted room with its walls, doors, windows, stairs and
+fireplaces. Walls that it shares with another room stay, so that one remains closed.
+
 The settings below the list are the floor, ceiling, roof (flat, hip or gable) and the trim at
 the floor, the middle of the wall and the ceiling. They change only the highlighted room, or
 every room with **All Rooms**. Neighbouring rooms with the same roof settings share one roof.
