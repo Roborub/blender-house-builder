@@ -31,6 +31,7 @@ from .regions import combine, joined, pieces, Shape, spread
 from .shaped_roof import add_shaped, highest, lowest, raised_collision
 from .shape import all_sheets, from_slopes, has_shape, inner_point
 from .siding import add_corner_boards, add_gable_siding, add_siding, width_at
+from .strips import add_strips
 from .solids import DOWN, UP, prism, rectangle, square
 from .supports import add_supports, collision as support_collision
 
@@ -178,6 +179,8 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
         add_ridge_vents(parts["Eaves"], edge, exterior)
         add_gable_siding(parts["Eaves"], edge, exterior, tall)
         add_gable_vents(parts["Eaves"], edge, exterior, tall)
+    if edges:
+        add_strips(parts["Eaves"], layout, placed, exterior, max(s.roof_thickness for s in styles))
     outdoors = {**choices(exterior), WALL: outer}
     for name in ("Floor", "Roof", "Foundation", "Siding", "Eaves", "Dormers"):
         parts[name].paint(outdoors)

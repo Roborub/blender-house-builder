@@ -14,6 +14,7 @@ from house_builder.exterior_params import SIDINGS, DormerParams, ExteriorParams
 from house_builder.materials import CEILING, PLASTER, TRIM, WALL, kind_of
 from house_builder.opening_params import DOOR, WINDOW, design
 from house_builder.openings import Opening, place
+from house_builder.parts import divide
 from house_builder.plan import Layout, Plan, area
 from house_builder.shape import (
     LOWEST, all_sheets, flattened, front_at, sheets_of, slid, stop_at, with_cut, with_heights,
@@ -362,6 +363,31 @@ def test_two_front_gables_as_in_the_photo(roof):
     layout = check(house, roof=roof)
     window = replace(design(WINDOW, "COLONIAL"), width=0.8, height=0.9, bottom=2.8)
     assert not place(layout, [Opening(window, (7.6, 0), (0, -1))])[0].problem
+
+
+def test_metal_strips_below_front_gables():
+    house = fronted(started(draw(WIDE, thickness=0.2), "GABLE"), (6, 5, 40))
+    layout = Layout(house)
+    between = Opening(replace(design(WINDOW, "COLONIAL"), width=0.8, height=1.3, bottom=1.2),
+                      (6, 0), (0, -1))
+
+    def strips(openings=(), **settings):
+        params = BuildingParams(roof="GABLE")
+        placed = place(layout, list(openings))
+        assert not any(p.problem for p in placed)
+        parts = divide(build_parts(layout, params, placed, exterior=ExteriorParams(**settings)))
+        return parts.get("GableStrips")
+
+    mesh = strips()
+    assert_clean(mesh, "GableStrips")
+    xs, ys, zs = zip(*mesh.vertices)
+    assert 3.5 < min(xs) and max(xs) < 8.5 and min(ys) == pytest.approx(-0.45)
+    assert max(ys) == pytest.approx(-0.1) and 2.4 < min(zs) < max(zs) < 2.8
+    assert min(p[1] for p in strips(strip_depth=0.6).vertices) == pytest.approx(-0.7)
+    parted = strips([between])  # It makes way for a high window.
+    assert_clean(parted, "GableStrips")
+    assert not any(5.5 < p[0] < 6.5 for p in parted.vertices)
+    assert strips(gable_strips=False) is None
 
 
 def test_front_gables_fit_the_roof():
