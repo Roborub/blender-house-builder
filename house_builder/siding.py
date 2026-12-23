@@ -286,6 +286,16 @@ def add_gable_siding(mesh: MeshData, roof, params: ExteriorParams, tall=()) -> N
                           (d[0] * normal[0], d[1] * normal[0], normal[1]), TRIM)
 
 
+def add_boards(mesh: MeshData, at, d, shape, boxes, params: ExteriorParams) -> None:
+    """Siding on any upright shape, but not on the ``boxes``. ``at`` takes a point and a depth."""
+    if params.siding == "NONE":
+        return
+    around = [[(u0, z0), (u1, z0), (u1, z1), (u0, z1)] for u0, u1, z0, z1 in boxes]
+    us, base = [p[0] for p in shape], min(p[1] for p in shape)
+    for piece in without(shape, around) if boxes else convex_pieces(shape):
+        _gable_boards(mesh, at, d, (d[1], -d[0]), piece, base, params, us, 0.0)
+
+
 def _gable_boards(mesh, at, d, out, shape, base, params, us, first):
     top = max(p[1] for p in shape)
     size = params.siding_size

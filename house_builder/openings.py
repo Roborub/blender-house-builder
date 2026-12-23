@@ -250,20 +250,22 @@ def raised(layout: Layout, params: OpeningParams, wall: int, centre: float, z: f
     return replace(params, bottom=round(max(low, min(bottom, high)), 4))
 
 
+def hole_at(params: OpeningParams, u: float, z: float) -> Hole:
+    """The hole for a door or window with its middle at ``u`` and its bottom at ``z``."""
+    region = Region.of(params)
+    outline = [(x + u, y + z) for x, y in region.outline()]
+    levels = (z, region.foot + z, region.spring + z, z + params.height)
+    return Hole(outline, u - params.width / 2, u + params.width / 2, z, z + params.height, levels,
+                u if region.top is not None else None, params.kind == DOOR)
+
+
 def holes_on(plan: Plan, placed: list[Placed], side: tuple[int, int]) -> list[Hole]:
     length = plan.length(plan.walls[side[0]])
     result = []
     for p in placed:
         if p.wall != side[0] or p.problem:
             continue
-        u0, u1 = p.extent(side[1], length)
-        region = Region.of(p.params)
-        u, z = (u0 + u1) / 2, p.z0
-        outline = [(x + u, y + z) for x, y in region.outline()]
-        curved = region.top is not None
-        levels = (p.z0, region.foot + z, region.spring + z, p.z1)
-        result.append(Hole(outline, u0, u1, p.z0, p.z1, levels, u if curved else None,
-                           p.params.kind == DOOR))
+        result.append(hole_at(p.params, sum(p.extent(side[1], length)) / 2, p.z0))
     return sorted(result, key=lambda h: h.u0)
 
 

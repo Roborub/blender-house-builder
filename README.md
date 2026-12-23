@@ -109,6 +109,19 @@ Windows also go in gables. Move the window tool up there, and the window follows
 height as well. With a flat ceiling it has to be above that ceiling, and its back is closed with a
 panel. With **Follow Roof** it can be anywhere, and shows inside the room too.
 
+**Dormer**, under **Exterior**, adds small walls with windows to a slope. Point at the roof and
+click where its front should stand.
+
+![A wide dormer with a sloped roof, a small pointed one, and a dormer seen from the room below](docs/dormers.png)
+
+- It lines up with the doors and windows below, with other dormers, and with halves, thirds and
+  quarters of the wall. Ctrl ignores those guides, and Shift turns off all snapping.
+- **Roof** makes it pointed or sloped. Set its size, how many windows it has and their design
+  in the panel, before or after placing it.
+- It has to end below the ridge, so it gets lower where there is less roof above it.
+- In a room with **Follow Roof**, the ceiling opens up into the dormer.
+- **Move** and **Remove** work on its windows, and so does selecting it.
+
 Rooms keep their name and settings when walls move. A wall across a room cuts it in two, and
 the new room starts with the same settings. The list is that of the
 selected building, or of the one you are drawing. With none selected, the settings are those of
@@ -230,7 +243,8 @@ The buttons in the **Exterior** panel add things one at a time:
 | Add Steps | Click the edge of a porch or an outside wall. They reach the ground, and the railing leaves a gap |
 | Fireplace | Click the inside of a wall. The chimney stands outside or goes up through the house, past the roof |
 | Roof Vent | Click the roof: a box, turbine, pipe or kitchen hood |
-| Move | Drag steps, vents and fireplaces, or the edge of a porch |
+| Dormer | Click the roof. See [Shape the roof](#shape-the-roof) |
+| Move | Drag steps, vents, dormers and fireplaces, or the edge of a porch |
 | Remove | Click what should go |
 
 Select a porch, steps, vent or fireplace to change its settings. A porch can have a shed, hip,
@@ -305,7 +319,7 @@ rooms is split into its two sides.
 
 Walls and floors have convex collision with gaps for the doors and stairs. Windows stay solid.
 Stairs and steps have a ramp for each flight, and pillars are blocks. The foundation, porches,
-fireplaces and chimneys have collision too. The doors, roof, ceiling and vents have none. Each door is its own mesh with its origin on the
+fireplaces and chimneys have collision too. The doors, roof, ceiling, dormers and vents have none. Each door is its own mesh with its origin on the
 hinge, so a game can swing it open.
 
 Meshes are unwrapped on their own, with two UV maps. `UVMap` is a box projection for tiling
@@ -328,6 +342,7 @@ baked light, so **Generate Lightmap UVs** can stay off.
 | `house_builder/supports.py` | What carries overhangs |
 | `house_builder/exterior_params.py` | Every setting of the outside |
 | `house_builder/foundation.py`, `siding.py`, `eaves.py` | Foundation and steps, boards on the walls, and what hangs from the roof |
+| `house_builder/attic.py`, `dormers.py` | Windows in gables, rooms under the slopes, and dormers |
 | `house_builder/porch.py`, `fixtures.py` | Porches and balconies, and vents, fireplaces and chimneys |
 | `house_builder/parts.py`, `solids.py` | Which faces go into which object, and simple closed shapes |
 | `house_builder/polygons.py`, `meshdata.py` | Outlines and roof slopes, mesh container and UVs |

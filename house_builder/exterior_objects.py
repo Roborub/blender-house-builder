@@ -2,7 +2,8 @@
 
 Each is an object on the plan of its storey, with settings of its own. They hold on to
 what they stand against: steps to the edge of a porch or a wall, a fireplace to its wall
-and a vent to the roof.
+and vents and dormers to the roof. The object of a dormer is its windows. Its walls and roof are
+parts of the storey.
 """
 
 from __future__ import annotations
@@ -12,7 +13,8 @@ import math
 
 import bpy
 
-from .exterior_params import FireplaceParams, PorchParams, StepParams, VentParams
+from .exterior_params import DormerParams, FireplaceParams, PorchParams, StepParams, VentParams
+from .dormers import Dormer, windows_mesh
 from .fixtures import (
     chimney_boxes, chimney_inside, chimney_outside, fireplace_boxes, fireplace_mesh, vent_mesh,
 )
@@ -35,8 +37,10 @@ OUTLINE_KEY = "house_builder_outline"
 PROBLEM_KEY = "house_builder_problem"
 COUNT_KEY = "house_builder_fixtures"
 PARAMS = {"PORCH": PorchParams, "STEPS": StepParams, "VENT": VentParams,
-          "FIREPLACE": FireplaceParams}
-LABELS = {"PORCH": "Porch", "STEPS": "Entry", "VENT": "Vent", "FIREPLACE": "Fireplace"}
+          "FIREPLACE": FireplaceParams, "DORMER": DormerParams}
+LABELS = {"PORCH": "Porch", "STEPS": "Entry", "VENT": "Vent", "FIREPLACE": "Fireplace",
+          "DORMER": "Dormer"}
+ON_ROOF = ("VENT", "DORMER")
 REACH = 0.75  # Steps this close to an edge stand against it.
 WALL_REACH = 0.35
 AROUND_CHIMNEY = 2.0
@@ -135,7 +139,7 @@ def carried(edit, saved) -> list:
     for kind, params, point, angle, outline in saved:
         if kind == "PORCH":
             outline = [carry(p)[0] for p in outline]
-        elif kind != "VENT":
+        elif kind not in ON_ROOF:
             point, angle = carry(point, angle)
         result.append((kind, params, point, angle, outline))
     return result
@@ -333,6 +337,20 @@ def sync_fireplaces(storey, layout: Layout, placed, ceiling: float, level: float
             boxes += chimney_boxes(params, thickness, ceiling, low, top, outside)
         hulls += [(obj.name, _turned(prism(*box), point, angle)) for box in boxes]
     return chimneys, hulls
+
+
+def dormers_of(storey) -> list[Dormer]:
+    return [Dormer(read(o), place_of(o)[0]) for o in objects_of(storey, "DORMER")]
+
+
+def sync_dormers(storey, dormers: list[Dormer], hide: bool, texture_size: float) -> None:
+    """Give each its windows, where building the roof has put it."""
+    for obj, dormer in zip(objects_of(storey, "DORMER"), dormers):
+        obj.hide_viewport = hide
+        obj[PROBLEM_KEY] = dormer.problem
+        put(obj, dormer.point, turn_to(dormer.uphill))
+        obj.location.z = dormer.z
+        dress(obj, windows_mesh(dormer) if not dormer.problem else MeshData(), texture_size)
 
 
 def sync_vents(storey, level: float, roofs: Roofs, hide: bool, texture_size: float) -> None:

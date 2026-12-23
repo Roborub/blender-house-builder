@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .materials import (
-    CHIMNEY, DECK, FIREPLACE, FOUNDATION, METAL, PILLAR, ROOF, STEPS, TRIM,
+    CHIMNEY, DECK, FIREPLACE, FOUNDATION, GLASS, METAL, PILLAR, ROOF, STEPS, TRIM, WINDOW,
 )
+from .opening_params import DESIGNS
 from .params import material_setting, setting
 from .stair_params import RAILINGS
 
@@ -60,6 +61,11 @@ BALCONY_SUPPORTS = (
     ("BRACKETS", "Brackets Under", "Slanted braces on the wall below"),
     ("CORBELS", "Corbels", "Curved blocks on the wall below"),
     ("BEAMS", "Beams", "Beams that stick out of the wall below"),
+)
+WINDOW_DESIGNS = tuple(d[:3] for d in DESIGNS["WINDOW"])
+DORMER_ROOFS = (
+    ("GABLE", "Pointed", "Two slopes that meet above the middle"),
+    ("SHED", "Sloped", "One slope, flatter than the main roof. Good for wide dormers"),
 )
 VENTS = (
     ("BOX", "Box", "A low box with a hood"),
@@ -171,6 +177,31 @@ class VentParams:
     size: float = setting(0.35, "Size", "Width of the vent", 0.05, 1.5)
     height: float = setting(0.3, "Height", "How far it sticks out of the roof", 0.05, 2.0)
     material: str = material_setting(METAL, "Material")
+
+
+@dataclass(frozen=True)
+class DormerParams:
+    """Walls with windows that stand up out of the roof."""
+
+    roof: str = _choice("GABLE", "Roof", "Shape of its own roof", DORMER_ROOFS)
+    roof_pitch: float = setting(40.0, "Pitch", "Slope of its roof in degrees", 5.0, 65.0, "NONE")
+    shed_pitch: float = setting(
+        12.0, "Pitch", "Slope of its roof in degrees. Always less than the main roof",
+        0.0, 45.0, "NONE")
+    width: float = setting(1.6, "Width", "Width of the front", 0.5, 12.0)
+    height: float = setting(
+        1.3, "Height", "From the roof up to the edge of its own roof. Less where the main roof ends "
+        "too soon", 0.4, 4.0)
+    overhang: float = setting(0.2, "Overhang", "How far its roof sticks out", 0.0, 1.0)
+    windows: int = setting(1, "Windows", "Windows next to each other", 0, 8, "NONE")
+    design: str = _choice("COLONIAL", "Design", "Look of the windows", WINDOW_DESIGNS)
+    window_width: float = setting(
+        0.8, "Window Width", "Width of each window. It gets smaller if it doesn't fit", 0.2, 4.0)
+    window_height: float = setting(
+        1.0, "Window Height", "Height of the windows. They get smaller if they don't fit",
+        0.2, 4.0)
+    window_material: str = material_setting(WINDOW, "Frame")
+    glass_material: str = material_setting(GLASS, "Glass")
 
 
 @dataclass(frozen=True)

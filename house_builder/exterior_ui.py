@@ -10,7 +10,7 @@ from bpy.props import PointerProperty
 from . import exterior_objects as objects
 from .drawn import find_building, plan_object, rebuild
 from .exterior_params import (
-    ExteriorParams, FireplaceParams, PorchParams, StepParams, VentParams,
+    DormerParams, ExteriorParams, FireplaceParams, PorchParams, StepParams, VentParams,
 )
 from .exterior_tool import TOOLS, HOUSE_OT_exterior
 from .properties import blender_property, read_params
@@ -44,6 +44,7 @@ GROUPS = {
     "porch": _group(PorchParams, "HousePorchSettings"),
     "steps": _group(StepParams, "HouseStepSettings"),
     "vent": _group(VentParams, "HouseVentSettings"),
+    "dormer": _group(DormerParams, "HouseDormerSettings"),
     "fireplace": _group(FireplaceParams, "HouseFireplaceSettings"),
 }
 
@@ -75,7 +76,7 @@ class HOUSE_PT_exterior(bpy.types.Panel):
         building = find_building(context.active_object)
         if selected or tool and tool.use == "NEW":
             kind = selected[objects.KIND_KEY] if selected else tool.kind
-            noun = {"PORCH": "porch", "STEPS": "steps", "VENT": "vent",
+            noun = {"PORCH": "porch", "STEPS": "steps", "VENT": "vent", "DORMER": "dormer",
                     "FIREPLACE": "fireplace"}[kind]
             box = layout.box()
             box.label(text=f"Selected {noun}" if selected else f"New {noun}",
@@ -134,6 +135,13 @@ def draw_vent(layout, s, _upstairs: bool) -> None:
     _column(layout, s, "shape", "size", "height")
 
 
+def draw_dormer(layout, s, _upstairs: bool) -> None:
+    _column(layout, s, "roof", "shed_pitch" if s.roof == "SHED" else "roof_pitch", "overhang")
+    _column(layout, s, "width", "height")
+    size = ("design", "window_width", "window_height") if s.windows else ()
+    _column(layout, s, "windows", *size)
+
+
 def draw_fireplace(layout, s, _upstairs: bool) -> None:
     _column(layout, s, "width", "depth", "opening_width", "opening_height", "hearth")
     _column(layout, s, "mantel", "mantel_height", "full_height")
@@ -145,7 +153,8 @@ def draw_fireplace(layout, s, _upstairs: bool) -> None:
                 "pots")
 
 
-DRAW = {"PORCH": draw_porch, "STEPS": draw_steps, "VENT": draw_vent, "FIREPLACE": draw_fireplace}
+DRAW = {"PORCH": draw_porch, "STEPS": draw_steps, "VENT": draw_vent, "FIREPLACE": draw_fireplace,
+        "DORMER": draw_dormer}
 CLASSES = (*GROUPS.values(), HOUSE_OT_exterior, HOUSE_PT_exterior)
 
 

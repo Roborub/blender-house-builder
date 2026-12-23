@@ -19,7 +19,7 @@ from .attic import spaces
 from .building import (
     Around, base_level, build_collision, build_parts, find_gables, footprint,
     ground_level, outlines,
-    pitch_above, roof_edges,
+    pitch_above, roof_edges, vaulted_rooms,
 )
 from .building_params import WallSettings
 from .exterior_params import ExteriorParams
@@ -46,6 +46,7 @@ ROOF_FAILED = "house_builder_roof_failed"  # Whether slopes don't meet, so it is
 ROOM = "room"  # Stored on the faces of parts: the room's place in the list, from 1.
 
 _gables: dict[str, tuple] = {}  # What add_gables found last for each storey.
+_slopes: dict[str, tuple] = {}  # The same for slopes_above.
 _open: set[str] = set()  # Buildings without their top, while a tool is at work.
 
 
@@ -74,8 +75,9 @@ def show_covers(collection) -> None:
             obj.hide_viewport = not shown or is_cut_open(collection)
         elif obj[PART_KEY] in COVERS:
             obj.hide_viewport = hide
-    for obj in fixtures.objects_of(collection, "VENT"):
-        obj.hide_viewport = hide
+    for kind in fixtures.ON_ROOF:
+        for obj in fixtures.objects_of(collection, kind):
+            obj.hide_viewport = hide
 
 
 def all_plans() -> list[bpy.types.Object]:
@@ -241,6 +243,19 @@ def layout_of(collection, plan: Plan | None = None) -> Layout:
     styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
     add_gables(collection, layout, styles)
     return layout
+
+
+def slopes_above(collection) -> tuple:
+    """The roofs of a storey and its rooms that follow them, for dormers. Kept until they change."""
+    layout = Layout(_plan_of(collection))
+    settings = plan_object(collection).house_builder
+    styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
+    above = _around(collection).above
+    key = repr((layout.source, styles, above))
+    if _slopes.get(collection.name, ("",))[0] != key:
+        _slopes[collection.name] = (key, roof_edges(layout, styles, above),
+                                    vaulted_rooms(layout, styles))
+    return _slopes[collection.name][1:]
 
 
 def add_gables(collection, layout: Layout, styles) -> None:
@@ -482,7 +497,8 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
     around.porches = [outline for _, outline, _ in porches]
     around.steps = [point for point, _ in site.steps]
     problems = []
-    parts = build_parts(layout, params, cuts, styles, around, exterior, problems)
+    dormers = [] if draft else fixtures.dormers_of(collection)
+    parts = build_parts(layout, params, cuts, styles, around, exterior, problems, dormers)
     source[ROOF_FAILED] = bool(problems)
     for obj, outline, chosen in porches:
         made = porch_parts(outline, chosen, site)
@@ -526,6 +542,7 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
                  layout, params, cuts, styles, around, exterior).items() for piece in group]
     for obj, outline, chosen in porches:
         hulls += [(obj.name, piece) for piece in porch_collision(outline, chosen, site)]
+    fixtures.sync_dormers(collection, dormers, _covers_hidden(collection), params.texture_size)
     if around.below is None:
         hulls += fixtures.sync_steps(collection, -site.ground, params.texture_size)
     fixtures.note_count(collection, source)

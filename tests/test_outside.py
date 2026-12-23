@@ -9,10 +9,10 @@ from mathutils import Matrix  # noqa: E402
 from house_builder import exterior_objects as fixtures  # noqa: E402
 from house_builder import looks, opening_ui  # noqa: E402
 from house_builder.drawn import (  # noqa: E402
-    add_storey, new_building, plan_object, read_plan, rebuild,
+    add_storey, keep_open, new_building, plan_object, read_plan, rebuild,
 )
 from house_builder.exterior_params import (  # noqa: E402
-    FireplaceParams, PorchParams, StepParams, VentParams,
+    DormerParams, FireplaceParams, PorchParams, StepParams, VentParams,
 )
 from house_builder.export import export_building  # noqa: E402
 from house_builder.meshes import with_role  # noqa: E402
@@ -46,6 +46,31 @@ def furnish(building):  # noqa: F811
     rebuild(building)
     bpy.context.view_layer.update()
     return source
+
+
+def test_dormers_follow_the_roof(building, tmp_path):  # noqa: F811
+    plan_object(building).house_builder.roof_pitch = 45
+    source = plan_object(building)
+    rebuild(building, draw([(0, 0), (8, 0), (8, 8), (0, 8)]))
+    fixtures.create(building, source, "DORMER", DormerParams(), (4, 1))
+    rebuild(building)
+    dormer = one(building, "DORMER")
+    assert not dormer[fixtures.PROBLEM_KEY] and dormer.data.polygons
+    assert dormer.location.z == pytest.approx(2.7 + 0.2 + 1.3 + 0.075, abs=0.05)
+    assert "Dormers" in parts(building)
+    dormer.house_builder_dormer.roof = "SHED"
+    assert parts(building)["Dormers"].data.polygons
+    faces = len(parts(building)["Ceiling"].data.polygons)
+    source.house_builder.vaulted = True
+    assert len(parts(building)["Ceiling"].data.polygons) > faces
+    path = export_building(building, tmp_path, "UNITY", separate_rooms=True)
+    assert path.stat().st_size > 1000
+    keep_open([building.name])
+    assert one(building, "DORMER").hide_viewport and parts(building)["Dormers"].hide_viewport
+    keep_open([])
+    source.house_builder.roof = "FLAT"
+    assert one(building, "DORMER")[fixtures.PROBLEM_KEY] == "There is no roof here"
+    assert "Dormers" not in parts(building)
 
 
 def one(building, kind):  # noqa: F811
