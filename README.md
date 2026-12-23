@@ -200,13 +200,23 @@ Windows can have **Shutters**, in **Doors and Windows**.
 
 ## Materials
 
-![Choosing a material for a room, the list of materials, and the settings of a porch](docs/materials.png)
+![The House Materials tab with a room, the materials of a porch, and the list of materials](docs/materials.png)
 
 Everything of one kind shares one material: `Wall_1`, `Floor_1`, `Ceiling_1`, `ExteriorWall_1`,
 `Roof_1`, `Trim_1`, `Pillar_1` and so on. In the game engine each needs to be set up only once.
 
-Press **+** beside a material to add `Wall_2` and use it there, for one room or for all. Rename
-and recolour materials in the **Materials** panel. Your own Blender materials can be picked too.
+In Blender's own lists and in exported files their names begin with `homebuilder_`, such as
+`homebuilder_Wall_1`, to tell them apart from your other materials. It stays when you rename them.
+
+All of this is in a sidebar tab of its own, **House Materials**:
+
+- **Rooms**: the materials of one room, or of all.
+- **Outside**: the outside walls, trim, gutters and foundation.
+- **Doors, Stairs, Porches…**: those of the selected one, or of the next ones you place.
+- **All Materials**: rename and recolour them.
+
+Press **+** beside a material to add `Wall_2` and use it there. Your own Blender materials can be
+picked too.
 
 Walls, floors, ceilings, roofs and the other parts of a building have one material per object
 until you add more. Doors, windows, stairs and fireplaces have one for each thing they are

@@ -9,7 +9,6 @@ from bpy.props import EnumProperty, FloatProperty, PointerProperty
 from . import exterior_objects, icons, stair_objects
 from . import opening_objects as objects
 from .drawn import all_plans, find_building, plan_object, read_plan, rebuild
-from .material_ui import draw_material
 from .opening_params import DESIGNS, DOOR, DOOR_SHAPES, WINDOW, OpeningParams, settings_of
 from .openings import Opening
 from .place_tool import KINDS, HOUSE_OT_place_opening, template
@@ -224,12 +223,6 @@ def draw_settings(layout, settings, placed: bool) -> None:
         for name in names:
             column.prop(s, name)
 
-    def materials(*names):
-        column = layout.column(align=True)
-        column.label(text="Materials")
-        for name in names:
-            draw_material(column, s, name)
-
     size = ["width", "height"]
     if s.kind == WINDOW:
         size.append("bottom")
@@ -247,8 +240,6 @@ def draw_settings(layout, settings, placed: bool) -> None:
         if s.shape != "ROUND":
             group("sill", *(("sill_depth", "sill_height") if s.sill else ()), title="Sill")
         group("shutters")
-        shutters = () if s.shutters == "NONE" else ("shutter_material",)
-        materials("window_material", "glass_material", "trim_material", *shutters)
         return
     if s.face == "NONE":
         group("face", title="Door")
@@ -270,9 +261,6 @@ def draw_settings(layout, settings, placed: bool) -> None:
         group("handle", *(("hinge_right",) if s.leaves == 1 else ()), "open_angle",
               title="Handle and Hinges")
     group("casing_width", "casing_depth", "frame_width", title="Surround")
-    leaf = () if s.face == "NONE" else (
-        "door_material", *(("glass_material",) if s.glass_rows else ()), "metal_material")
-    materials(*leaf, "trim_material")
 
 
 # Doors and windows that are deleted with Blender's own Delete

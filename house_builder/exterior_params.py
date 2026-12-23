@@ -99,7 +99,7 @@ class ExteriorParams:
     foundation_height: float = setting(
         0.45, "Height", "How high the ground floor is above the ground", 0.05, 4.0
     )
-    foundation_material: str = material_setting(FOUNDATION, "Material")
+    foundation_material: str = material_setting(FOUNDATION, "Foundation")
     foundation_ledge: float = setting(
         0.04, "Ledge", "How far the foundation sticks out from the walls", 0.0, 0.5
     )

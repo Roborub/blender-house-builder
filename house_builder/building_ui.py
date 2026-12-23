@@ -23,12 +23,11 @@ from .drawn import (
     show_covers,
 )
 from .export import ENGINES, export_building
-from .material_ui import draw_material
 from .meshes import with_role
 from .overlay import is_imperial
 from .plan import area
 from .properties import blender_property, read_params
-from .room_tool import HOUSE_OT_pick_room
+from .room_tool import HOUSE_OT_pick_room, draw_rooms
 from .state import is_paused, paused
 from .storey_ui import CLASSES as STOREY_CLASSES
 from .storey_ui import draw_storeys
@@ -340,24 +339,12 @@ class HOUSE_PT_building(bpy.types.Panel):
             row.enabled = not is_cut_open(building)
             row.prop(plan_object(ground(building)).house_builder, "show_roof")
             whole = settings
-            if whole.rooms:
-                layout.template_list("HOUSE_UL_rooms", "", whole, "rooms", whole, "active_room",
-                                     rows=min(6, max(3, len(whole.rooms))))
-                picking = isinstance(running_tool(context), HOUSE_OT_pick_room)
-                layout.operator(HOUSE_OT_pick_room.bl_idname, icon="EYEDROPPER", depress=picking)
-                row = layout.row()
-                row.use_property_split = False
-                row.prop(whole, "room_scope", expand=True)
-                settings = room_records.active(whole) or whole
+            settings = draw_rooms(layout, context, whole)
         else:
             whole = settings = context.scene.house_builder_new
             layout.label(text="For new buildings", icon="ADD")
 
-        def material(layout, name):
-            mixed = settings is whole and room_records.differs(whole, name)
-            draw_material(layout, settings, name, "Mixed" if mixed else "")
-
-        def group(switch, *names, look=""):
+        def group(switch, *names):
             column = layout.column(align=True)
             row = column.row(align=True)
             row.prop(settings, switch)
@@ -366,24 +353,17 @@ class HOUSE_PT_building(bpy.types.Panel):
             if getattr(settings, switch) not in (False, "NONE"):
                 for name in names:
                     column.prop(settings, name)
-                if look:
-                    material(column, look)
 
-        if settings is whole:
-            group("floor", "floor_thickness", look="floor_material")
-        else:
-            group("floor", look="floor_material")
-        material(layout.column(align=True), "wall_material")
-        group("ceiling", look="ceiling_material")
+        group("floor", *(("floor_thickness",) if settings is whole else ()))
+        group("ceiling")
         pitch = () if settings.roof == "FLAT" else ("roof_pitch",)
-        group("roof", *pitch, "roof_overhang", "roof_thickness", look="roof_material")
+        group("roof", *pitch, "roof_overhang", "roof_thickness")
         group("base_trim", "base_size")
         group("middle_trim", "middle_size", "middle_height")
         group("crown_trim", "crown_size")
-        material(layout.column(align=True), "trim_material")
         if building and building != ground(building):
             layout.label(text="Where nothing is below")
-            group("support", "support_size", "support_spacing", look="pillar_material")
+            group("support", "support_size", "support_spacing")
         if settings is whole:
             column = layout.column(align=True)
             column.prop(settings, "curve_steps")
