@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from .attic import without
+from .attic import cut_at, without
 from .exterior_params import ExteriorParams
 from .materials import TRIM, WALL
 from .meshdata import MeshData
@@ -229,11 +229,16 @@ def add_corner_boards(mesh: MeshData, layout: Layout, base: float, params: Exter
                 size = min(params.corner_width, length * 0.4) * sign
                 out = (-d[1], d[0])
                 foot = (p[0] + d[0] * size, p[1] + d[1] * size)
+                tops = {q: next(filter(None, (s.height(q) for s in layout.sheets)), top)
+                        for q in (tip, foot)}  # Up to a roof that was shaped by hand.
                 front = (foot[0] + out[0] * BOARD_DEPTH, foot[1] + out[1] * BOARD_DEPTH)
+                tops[front] = tops[foot]
                 for q, r, normal in ((tip, front, out), (front, foot, (d[0] * sign, d[1] * sign))):
-                    mesh.face([(*q, base), (*r, base), (*r, top), (*q, top)], (*normal, 0.0), TRIM)
+                    mesh.face([(*q, base), (*r, base), (*r, tops[r]), (*q, tops[q])],
+                              (*normal, 0.0), TRIM)
                 for z, normal in ((base, DOWN), (top, UP)):
-                    mesh.face([(*q, z) for q in (p, tip, front, foot)], normal, TRIM)
+                    if z == base or tops[tip] == tops[foot] == top:
+                        mesh.face([(*q, z) for q in (p, tip, front, foot)], normal, TRIM)
 
 
 # Gables
@@ -260,7 +265,7 @@ def add_gable_siding(mesh: MeshData, roof, params: ExteriorParams, tall=()) -> N
         shape = simplify([((x - a[0]) * d[0] + (y - a[1]) * d[1], base + h * roof.slope)
                           for x, y, h in corners])
         shape = shape if area(shape) > 0 else shape[::-1]
-        cut = next((c for c in tall if c.matches(a, out)), None)
+        cut = cut_at(tall, a, out)
         first = cut.flat((*a, 0.0))[0] if cut else 0.0
         turn = 1.0 if cut and cut.along[0] * d[0] + cut.along[1] * d[1] > 0 else -1.0
         boxes = [sorted(((b[0] - first) * turn, (b[1] - first) * turn)) + [b[2], b[3]]
@@ -270,7 +275,8 @@ def add_gable_siding(mesh: MeshData, roof, params: ExteriorParams, tall=()) -> N
             _gable_boards(mesh, at, d, out, piece, base, params, [p[0] for p in shape],
                           a[0] * d[0] + a[1] * d[1])
         ends = list(zip(shape, shape[1:] + shape[:1]))
-        level = [abs(q[1] - p[1]) < 1e-4 for p, q in ends]
+        # Not along the wall below, nor up the sides, where corner boards go.
+        level = [abs(q[1] - p[1]) < 1e-4 or abs(q[0] - p[0]) < 1e-4 for p, q in ends]
         inner = spread(shape, [0.0 if low else -RAKE[0] for low in level])[0]
         if len(inner) != len(shape) or area(inner) < 0.05:
             continue

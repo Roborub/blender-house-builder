@@ -6,6 +6,7 @@ own Edit Mode. The other objects are generated from it and follow it around.
 
 from __future__ import annotations
 
+import json
 import math
 from collections import Counter
 
@@ -19,7 +20,7 @@ from .attic import spaces
 from .building import (
     Around, base_level, build_collision, build_parts, find_gables, footprint,
     ground_level, outlines,
-    pitch_above, roof_edges, vaulted_rooms,
+    roof_edges, vaulted_rooms,
 )
 from .building_params import WallSettings
 from .exterior_params import ExteriorParams
@@ -32,9 +33,10 @@ from .meshes import (
 from .meshdata import MeshData
 from .openings import place
 from .parts import OBJECTS, ON_ROOF, divide, hull_object, merge
-from .plan import Layout, Plan, Wall
+from .plan import Fold, Layout, Plan, Wall
 from .porch import Site, porch_collision, porch_parts
 from .properties import write_params
+from .shape import without_shape
 from .state import paused
 from .storeys import (  # noqa: F401
     STOREY_KEY, find_storey as find_building, ground, is_cut_open, neighbours, plan_object, storeys,
@@ -43,6 +45,8 @@ from .storeys import (  # noqa: F401
 PART_KEY = "house_builder_part"
 HEIGHT, THICKNESS, SLOPE = "wall_height", "wall_thickness", "wall_slope"
 CURVE = "curve_radius"  # Stored on the plan's points. 0 is a sharp corner.
+TOP = "wall_top"  # The same, for corners that went up or down. 0 is as high as the walls.
+FOLDS = "house_builder_folds"  # The cuts in the roof, as JSON on the plan object.
 UPPER_FLOOR = 0.3  # Thickness of the floor between two storeys, to start with.
 CHIMNEY = "Chimney"  # Made after all storeys, because it goes up through their roofs.
 COVERS = (*ON_ROOF, CHIMNEY)  # What hides the rooms from above.
@@ -119,7 +123,7 @@ def add_storey(building, plan: Plan | None = None) -> bpy.types.Collection:
     top = stack[-1]
     below = plan_object(top)
     if plan is None:
-        plan = outside_walls(read_plan(below))
+        plan = without_shape(outside_walls(read_plan(below)))
     if not plan.walls:
         raise ValueError("Draw some walls on the floor below first")
     storey = _new_storey(first, f"{first.name}_Floor{len(stack) + 1}", below.house_builder)
@@ -199,6 +203,8 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
         points = [v.co.xy[:] for v in bm.verts]
         radius = bm.verts.layers.float.get(CURVE)
         radii = [v[radius] for v in bm.verts] if radius else []
+        top = bm.verts.layers.float.get(TOP)
+        tops = [v[top] for v in bm.verts] if top else []
         height = bm.edges.layers.float.get(HEIGHT)
         thickness = bm.edges.layers.float.get(THICKNESS)
         slope = bm.edges.layers.float.get(SLOPE)
@@ -211,6 +217,8 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
         points = [v.co.xy[:] for v in mesh.vertices]
         radius = mesh.attributes.get(CURVE)
         radii = [d.value for d in radius.data] if radius else []
+        top = mesh.attributes.get(TOP)
+        tops = [d.value for d in top.data] if top else []
         sizes = []
         for key in (HEIGHT, THICKNESS, SLOPE):
             attribute = mesh.attributes.get(key)
@@ -219,7 +227,9 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
                 attribute.data.foreach_get("value", values)
             sizes.append([round(v, 5) for v in values])  # Undo single precision.
         walls = [wall(*e.vertices, *size) for e, *size in zip(mesh.edges, *sizes)]
-    plan = Plan.from_walls(points, walls, {i: round(r, 5) for i, r in enumerate(radii) if r > 0})
+    folds = [Fold(tuple(map(tuple, fold))) for fold in json.loads(obj.get(FOLDS, "[]"))]
+    plan = Plan.from_walls(points, walls, {i: round(r, 5) for i, r in enumerate(radii) if r > 0},
+                           {i: round(z, 5) for i, z in enumerate(tops) if z > 0}, folds)
     plan.curve_steps = obj.house_builder.curve_steps
     return plan
 
@@ -235,6 +245,9 @@ def write_plan(obj, plan: Plan) -> None:
         attribute.data.foreach_set("value", values)
     radius = mesh.attributes.get(CURVE) or mesh.attributes.new(CURVE, "FLOAT", "POINT")
     radius.data.foreach_set("value", [plan.curves.get(i, 0.0) for i in range(len(plan.points))])
+    top = mesh.attributes.get(TOP) or mesh.attributes.new(TOP, "FLOAT", "POINT")
+    top.data.foreach_set("value", [plan.tops.get(i, 0.0) for i in range(len(plan.points))])
+    obj[FOLDS] = json.dumps([fold.points for fold in plan.folds])
     openings.number_walls(mesh)
     mesh.update()
 
@@ -416,18 +429,6 @@ def _outlines(collection, switch=None) -> list:
     return outlines(layout, styles, switch)
 
 
-def roof_above(collection, wall: int) -> tuple[float | None, str]:
-    """How steep the roof above an outside wall is, or None, and the kind of roof."""
-    source = plan_object(collection)
-    settings = source.house_builder
-    layout = Layout(read_plan(source))
-    styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
-    edges = roof_edges(layout, styles, _around(collection).above)
-    inner = next((layout.loop_of[(wall, s)] for s in (0, 1) if layout.is_inside((wall, s))), None)
-    kind = next((s.roof for r, s in zip(layout.rooms, styles) if r is inner), "NONE")
-    return pitch_above(edges, layout, wall), kind
-
-
 def _footprint(collection) -> list:
     try:
         return footprint(Layout(read_plan(plan_object(collection))))
@@ -444,11 +445,13 @@ def _site(collection, layout, params, styles, around, exterior) -> Site:
         house=footprint(layout), walls=[(*layout.plan.ends(w), w.thickness / 2)
                                         for w in layout.plan.walls],
         base=base, ledge=exterior.foundation_ledge if exterior.foundation == "SOLID" else 0.0,
-        ceiling=max((w.height for w in layout.plan.walls), default=2.7),
+        ceiling=max((w.height for w in (layout.source if layout.sheets else layout.plan).walls),
+                    default=2.7),
         roof=Counter(styles or [params]).most_common(1)[0][0],
         outer=choice(WALL, params.outside_material), exterior=exterior)
-    if any(s.vaulted for s in styles):
-        site.spaces = spaces(layout, styles, roof_edges(layout, styles, around.above))
+    if layout.sheets or any(s.vaulted for s in styles):
+        site.spaces = spaces(
+            layout, styles, roof_edges(layout, styles, around.above, shaped=False))
     if above:
         site.above = _footprint(above)
     if below:

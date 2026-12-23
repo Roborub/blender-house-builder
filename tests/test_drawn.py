@@ -13,12 +13,13 @@ import house_builder  # noqa: E402
 from house_builder import icons, opening_objects, opening_ui, room_records  # noqa: E402
 from house_builder.drawn import (  # noqa: E402
     ROOF_FAILED, add_storey, find_building, layout_of, new_building, plan_object, read_plan,
-    rebuild, remove_building, roof_above,
+    rebuild, remove_building,
 )
 from house_builder.export import export_building  # noqa: E402
 from house_builder.meshes import with_role  # noqa: E402
 from house_builder.opening_params import DESIGNS, DOOR, WINDOW, design  # noqa: E402
 from house_builder.openings import Opening, place  # noqa: E402
+from house_builder.shape import sheets_of, with_cut, with_heights  # noqa: E402
 from test_plan import ELL, SQUARE, draw  # noqa: E402
 
 PARTS = [f"Building_{name}" for name in (
@@ -619,18 +620,41 @@ def test_windows_go_in_gables(building):
 
 
 def test_slopes_are_kept_in_the_plan_object(building):
-    plan = read_plan(plan_object(building))
-    outer = [i for i, w in enumerate(plan.walls) if roof_above(building, i)[0]]
-    assert outer and all(roof_above(building, i) == (30, "HIP") for i in outer)
-    rebuild(building, plan.sloped({outer[0]}, 90.0))
-    again = read_plan(plan_object(building))
-    changed = next(i for i, w in enumerate(again.walls) if w.slope)
-    assert again.walls[changed].slope == 90 and roof_above(building, changed) == (90, "HIP")
-    assert not plan_object(building)[ROOF_FAILED]
+    rebuild(building, read_plan(plan_object(building)).sloped({0}, 90.0))
+    assert [w.slope for w in read_plan(plan_object(building)).walls].count(90) == 1
+    assert layout_of(building).gables and not plan_object(building)[ROOF_FAILED]
     # A storey on top takes the roof away, and starts with the same slopes.
     upper = add_storey(building)
-    assert roof_above(building, changed)[0] is None
+    assert not layout_of(building).gables
     assert [w.slope for w in read_plan(plan_object(upper)).walls].count(90) == 1
+
+
+def test_a_shaped_roof_is_kept_in_the_plan_object(building):
+    plan = with_cut(read_plan(plan_object(building)), (2, 0), (2, 4))
+    (sheet,) = sheets_of(plan)
+    plan = with_heights(plan, sheet, {
+        i: 1.2 if p[0] in (0, 4) else 3.8 for i, p in enumerate(sheet.points)})
+    rebuild(building, plan, draft=True, roof=True)
+    draft = shapes(building)
+    rebuild(building, plan)
+    assert {n: s[:2] for n, s in draft.items()} == {n: s[:2] for n, s in shapes(building).items()}
+    again = read_plan(plan_object(building))
+    assert again.tops == pytest.approx(plan.tops) and again.folds == plan.folds
+    ridge = 3.8 + plan_object(building).house_builder.roof_thickness
+    assert max(v.co.z for v in parts(building)["Roof"].data.vertices) == pytest.approx(ridge)
+    # The room follows the roof, whatever its settings say, and so does the collision.
+    assert not plan_object(building).house_builder.vaulted
+    assert max(v.co.z for v in parts(building)["Ceiling"].data.vertices) == pytest.approx(3.8, abs=0.1)
+    hulls = [o for o in with_role(building, "COLLISION") if o["house_builder_part"] == "Walls"
+             or o["house_builder_part"] == "ExteriorWalls"]
+    assert max(v.co.z for o in hulls for v in o.data.vertices) == pytest.approx(3.8)
+    for obj in building.objects:
+        assert not obj.data.validate(verbose=True)
+    # A storey on top starts straight, on walls that are as high as before.
+    upper = add_storey(building)
+    assert not read_plan(plan_object(upper)).folds and not read_plan(plan_object(upper)).tops
+    assert plan_object(upper).matrix_world.translation.z == pytest.approx(
+        2.7 + plan_object(upper).house_builder.floor_thickness)
 
 
 def shapes(collection):

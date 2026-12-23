@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .eaves import RoofEdge
 from .meshdata import MeshData, cross, dot, face_normal, sub
 from .openings import Hole, Placed, holes_on
-from .plan import Layout, Point, area
+from .plan import Layout, Point, area, contains
 from .polygons import convex_pieces, simplify
 from .regions import combine, pieces
 
+UP = (0.0, 0.0, 1.0)
 DOWN = (0.0, 0.0, -1.0)
 SAME_PLANE = 0.02
 
@@ -57,6 +58,25 @@ def cuts(layout: Layout, placed: list[Placed]) -> list[Cut]:
     return result
 
 
+def cut_at(found: list[Cut], p, normal) -> Cut | None:
+    """The holes in the surface at a point. Several walls in one line can share it."""
+    same = [c for c in found if c.matches(p, normal)]
+    if len(same) < 2:
+        return same[0] if same else None
+    first = same[0]
+    holes, boxes = [], []
+    for cut in same:
+        turn = 1.0 if dot((*cut.along, 0.0), (*first.along, 0.0)) > 0 else -1.0
+        start = first.flat((*cut.start, 0.0))[0]
+        for hole in cut.holes:
+            ends = sorted((start + hole.u0 * turn, start + hole.u1 * turn))
+            holes.append(replace(hole, outline=[(start + u * turn, z) for u, z in hole.outline],
+                                 u0=ends[0], u1=ends[1]))
+        for u0, u1, low, high in cut.boxes:
+            boxes.append((*sorted((start + u0 * turn, start + u1 * turn)), low, high))
+    return Cut(first.start, first.along, first.out, holes, boxes)
+
+
 def without(outline: list[Point], holes: list[list[Point]]) -> list[list[Point]]:
     """What is left of a flat outline around some holes, as convex outlines."""
     outline = outline if area(outline) > 0 else outline[::-1]
@@ -69,7 +89,7 @@ def without(outline: list[Point], holes: list[list[Point]]) -> list[list[Point]]
 
 def cut_face(mesh: MeshData, points, normal, material: str, found: list[Cut]) -> None:
     """Add an upright face without the holes that go through it."""
-    cut = next((c for c in found if c.matches(points[0], normal)), None)
+    cut = cut_at(found, points[0], normal)
     if cut is None:
         mesh.face(points, normal, material)
         return
@@ -83,10 +103,26 @@ def cut_face(mesh: MeshData, points, normal, material: str, found: list[Cut]) ->
                   normal, material, island)
 
 
+def cut_slope(mesh: MeshData, points, material: str, openings) -> None:
+    """Add a slope of a roof without the openings in it."""
+    outline = [p[:2] for p in points]
+    inside = [o for o in openings if contains(outline, [sum(c) / len(o) for c in zip(*o)])]
+    if not inside:
+        mesh.face(points, UP, material)
+        return
+    n = face_normal(points)
+    level, island = dot(n, points[0]), mesh.new_island()
+    for piece in without(outline, inside):
+        mesh.face([(x, y, (level - n[0] * x - n[1] * y) / n[2]) for x, y in piece], UP, material,
+                  island)
+
+
 def planes(roofs: list[RoofEdge]):
     """The outline of every slope, and its height above any point, seen from below."""
     result = []
     for roof in roofs:
+        if roof.shaped:
+            continue  # Its rooms go by the sheet itself.
         for k, corners in roof.slopes:
             if k in roof.gables:
                 continue
@@ -99,6 +135,17 @@ def planes(roofs: list[RoofEdge]):
             result.append((outline if area(outline) > 0 else outline[::-1],
                            lambda q, n=n, level=level: (level - n[0] * q[0] - n[1] * q[1]) / n[2]))
     return result
+
+
+def follows(layout: Layout, room, style) -> bool:
+    """Whether a room reaches up to the roof."""
+    return bool(style.ceiling and (style.vaulted or layout.sheet_over(room)))
+
+
+def slopes_above(layout: Layout, styles, roofs: list[RoofEdge]):
+    """What ``planes`` finds, and the sheets of roofs that were shaped by hand."""
+    found = planes(roofs) if any(s.vaulted for s in styles) else []
+    return found + [slope for sheet in layout.sheets for slope in sheet.slopes()]
 
 
 def vault(ceiling: MeshData, room: list[Point], height: float, slopes, material: str,
@@ -135,12 +182,26 @@ def vault(ceiling: MeshData, room: list[Point], height: float, slopes, material:
                         cut_face(ceiling, corners, (p[1] - q[1], q[0] - p[0], 0.0), plaster, found)
 
 
+def rise(mesh: MeshData, sheet, points, height: float, plaster: str, found: list[Cut]) -> None:
+    """The walls around a space from ``height`` up to the sheet over it, without a ceiling."""
+    for p, q in zip(points, points[1:] + points[:1]):
+        length = math.dist(p, q)
+        tops = sheet.profile(p, q) if length > 1e-4 else []
+        if not tops or max(z for _, z in tops) < height + 1e-3:
+            continue
+        flat = simplify([(0.0, height), (length, height),
+                         *((u, max(height, z)) for u, z in tops[::-1])])
+        corners = [(p[0] + (q[0] - p[0]) * u / length, p[1] + (q[1] - p[1]) * u / length, z)
+                   for u, z in flat]
+        cut_face(mesh, corners, (p[1] - q[1], q[0] - p[0], 0.0), plaster, found)
+
+
 def spaces(layout: Layout, styles, roofs: list[RoofEdge]) -> list:
     """The space under the slopes in rooms that reach up there: convex outlines and heights."""
-    slopes = planes(roofs) if any(s.vaulted and s.ceiling for s in styles) else []
+    slopes = slopes_above(layout, styles, roofs)
     result = []
     for room, style in zip(layout.rooms, styles):
-        if not (slopes and style.vaulted and style.ceiling):
+        if not (slopes and follows(layout, room, style)):
             continue
         shapes = combine([[simplify(room.points)], [outline for outline, _ in slopes]],
                          lambda u: u[1] if u[0] is not None else None)

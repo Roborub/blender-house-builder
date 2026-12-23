@@ -38,6 +38,10 @@ class Edit:
                 if point in (wall.a, wall.b):
                     radii[ends[0 if wall.a == point else 1]] = radius
         plan.curve_at(radii)
+        for wall, ends in zip(self.plan.walls, self.ends):
+            plan.top_at({end: self.plan.tops[i] for i, end in zip((wall.a, wall.b), ends)
+                         if i in self.plan.tops})
+        plan.folds = list(self.plan.folds)
         plan.curve_steps = self.plan.curve_steps
         return plan
 
