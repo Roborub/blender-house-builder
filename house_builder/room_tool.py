@@ -154,6 +154,14 @@ class HOUSE_OT_remove_room(StoreyOperator, bpy.types.Operator):
             go_to(context, below)
 
 
+def draw_hint(layout) -> None:
+    """Say why no rooms are listed, when there is a building but it isn't selected."""
+    if running_tool(bpy.context):
+        return  # A click does something else now.
+    if any(source.house_builder.rooms for source in all_plans()):
+        layout.label(text="Click a building to see its rooms", icon="INFO")
+
+
 def draw_rooms(layout, context, settings, can_remove=False):
     """The rooms of a storey in a panel. Returns the settings to show below: one room's or all."""
     if not settings.rooms:

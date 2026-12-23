@@ -57,6 +57,8 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
         building = None if self.new else find_building(context.active_object)
         # Names, because undo can replace every Blender object behind our back.
         self.building = building.name if building else None
+        if self.new:
+            context.view_layer.objects.active = None
         self.plan = Plan()
         self.frame = Matrix.Identity(4)
         self.below = Plan()  # The walls of the storey below, to line up with.
@@ -68,6 +70,7 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
             self.frame = source.matrix_world.copy()
             self.plan = read_plan(source, self.settings(context).read())
             keep_open([building.name])
+            context.view_layer.objects.active = source
             try:
                 rebuild(building, self.plan)
             except ValueError as error:
@@ -97,6 +100,7 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
         if new:
             self.close_building()
             self.building, self.plan, self.history = None, Plan(), []
+            context.view_layer.objects.active = None
             self.below = Plan()
             self.frame = Matrix.Identity(4)
         self.keep_going(context)
@@ -290,6 +294,8 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
                 building = new_building(self.frame)
                 self.building = building.name
                 keep_open([self.building])
+                # The panels show the active object's building, so its rooms are listed at once.
+                context.view_layer.objects.active = plan_object(building)
             rebuild(building, self.plan)
         except ValueError as error:
             self.message = str(error)
