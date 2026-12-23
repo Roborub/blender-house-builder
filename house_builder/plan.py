@@ -25,6 +25,7 @@ class Wall:
     b: int
     height: float
     thickness: float
+    slope: float = 0.0  # Of the roof above, in degrees. 90 is a gable, 0 is up to the roof.
 
 
 def segment_position(p: Point, a: Point, b: Point) -> tuple[float, float]:
@@ -76,7 +77,7 @@ class Plan:
         """Clean up loose walls: merge close points and split walls where they meet."""
         plan = cls()
         for w in walls:
-            plan.add_wall(points[w.a], points[w.b], w.height, w.thickness)
+            plan.add_wall(points[w.a], points[w.b], w.height, w.thickness, w.slope)
         used = {i for w in walls for i in (w.a, w.b)}
         plan.curve_at({points[i]: r for i, r in (curves or {}).items() if i in used})
         return plan
@@ -97,7 +98,8 @@ class Plan:
     def length(self, wall: Wall) -> float:
         return math.dist(*self.ends(wall))
 
-    def add_wall(self, p: Point, q: Point, height: float, thickness: float) -> None:
+    def add_wall(self, p: Point, q: Point, height: float, thickness: float,
+                 slope: float = 0.0) -> None:
         """Add a wall, connecting it to every wall it touches or crosses."""
         a, b = self._point(p), self._point(q)
         if a == b:
@@ -118,7 +120,7 @@ class Plan:
         joined = {frozenset((w.a, w.b)) for w in self.walls}
         for (_, i), (_, j) in zip(on_line, on_line[1:]):
             if frozenset((i, j)) not in joined:
-                self.walls.append(Wall(i, j, height, thickness))
+                self.walls.append(Wall(i, j, height, thickness, slope))
 
     def add_point(self, p: Point) -> None:
         """Add a corner, splitting the wall that it is on."""
@@ -127,6 +129,11 @@ class Plan:
     def resized(self, index: int, height: float, thickness: float) -> "Plan":
         walls = list(self.walls)
         walls[index] = replace(walls[index], height=height, thickness=thickness)
+        return Plan(list(self.points), walls, dict(self.curves), self.curve_steps)
+
+    def sloped(self, indices, slope: float) -> "Plan":
+        """The plan with another roof slope above some walls."""
+        walls = [replace(w, slope=slope) if i in indices else w for i, w in enumerate(self.walls)]
         return Plan(list(self.points), walls, dict(self.curves), self.curve_steps)
 
     def remove_wall(self, index: int) -> None:
@@ -144,7 +151,8 @@ class Plan:
             a = first.a + first.b - i
             b = second.a + second.b - i
             along, away = segment_position(self.points[i], self.points[a], self.points[b])
-            same = (first.height, first.thickness) == (second.height, second.thickness)
+            same = (first.height, first.thickness, first.slope) == (
+                second.height, second.thickness, second.slope)
             straight = away < 1e-3 and 0 < along < math.dist(self.points[a], self.points[b])
             if same and straight:
                 self.walls = [w for w in self.walls if w not in rest]
@@ -326,6 +334,7 @@ class Layout:
 
     def __init__(self, plan: Plan):
         self.source = plan
+        self.gables: dict = {}  # The Gable above a wall, once the roof is known.
         self.straight = len(plan.walls)
         plan, self.curves = plan.flattened()
         self.plan = plan

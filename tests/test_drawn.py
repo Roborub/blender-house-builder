@@ -1,5 +1,7 @@
 """Drawn buildings inside Blender's Python module (pip install bpy)."""
 
+from dataclasses import replace
+
 import pytest
 
 bpy = pytest.importorskip("bpy")
@@ -10,12 +12,13 @@ from mathutils import Matrix  # noqa: E402
 import house_builder  # noqa: E402
 from house_builder import icons, opening_objects, opening_ui, room_records  # noqa: E402
 from house_builder.drawn import (  # noqa: E402
-    find_building, new_building, plan_object, read_plan, rebuild, remove_building,
+    ROOF_FAILED, add_storey, find_building, layout_of, new_building, plan_object, read_plan,
+    rebuild, remove_building, roof_above,
 )
 from house_builder.export import export_building  # noqa: E402
 from house_builder.meshes import with_role  # noqa: E402
 from house_builder.opening_params import DESIGNS, DOOR, WINDOW, design  # noqa: E402
-from house_builder.openings import Opening  # noqa: E402
+from house_builder.openings import Opening, place  # noqa: E402
 from test_plan import ELL, SQUARE, draw  # noqa: E402
 
 PARTS = [f"Building_{name}" for name in (
@@ -584,3 +587,47 @@ def test_all_rooms_shows_what_the_rooms_have(building):
     assert settings.ceiling is False
     settings.ceiling = True
     assert all(r.ceiling for r in settings.rooms)
+
+
+def test_windows_go_in_gables(building):
+    settings = plan_object(building).house_builder
+    settings.roof, settings.roof_pitch = "GABLE", 45
+    rebuild(building)
+    layout = layout_of(building)
+    assert layout.gables
+    wall, gable = next(iter(layout.gables.items()))
+    centre = max(gable.top, key=lambda p: p[1])[0]
+    a, d = layout.start((wall, 0)), layout.direction((wall, 0))
+    size = replace(design("WINDOW", "PICTURE"), width=0.4, height=0.4, bottom=2.9)
+    point = (a[0] + d[0] * centre, a[1] + d[1] * centre)
+    opening_objects.create(building, plan_object(building),
+                           Opening(size, point, (-d[1], d[0])), "PICTURE")
+
+    def faces():
+        rebuild(building)
+        return {name: len(o.data.polygons) for name, o in parts(building).items()}
+
+    flat = faces()
+    window = opening_objects.read(opening_objects.objects_of(building)[0])
+    assert not place(layout_of(building), [window])[0].problem
+    settings.vaulted = True
+    assert layout_of(building).gables[wall].open
+    vaulted = faces()
+    assert vaulted["Walls"] > flat["Walls"]
+    settings.roof = "HIP"
+    assert not layout_of(building).gables
+
+
+def test_slopes_are_kept_in_the_plan_object(building):
+    plan = read_plan(plan_object(building))
+    outer = [i for i, w in enumerate(plan.walls) if roof_above(building, i)[0]]
+    assert outer and all(roof_above(building, i) == (30, "HIP") for i in outer)
+    rebuild(building, plan.sloped({outer[0]}, 90.0))
+    again = read_plan(plan_object(building))
+    changed = next(i for i, w in enumerate(again.walls) if w.slope)
+    assert again.walls[changed].slope == 90 and roof_above(building, changed) == (90, "HIP")
+    assert not plan_object(building)[ROOF_FAILED]
+    # A storey on top takes the roof away, and starts with the same slopes.
+    upper = add_storey(building)
+    assert roof_above(building, changed)[0] is None
+    assert [w.slope for w in read_plan(plan_object(upper)).walls].count(90) == 1

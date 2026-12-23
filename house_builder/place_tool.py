@@ -3,6 +3,7 @@
 # Blender reads the operator's annotations, so no ``from __future__`` here.
 
 import math
+from dataclasses import replace
 
 import bpy
 from mathutils import Vector
@@ -11,14 +12,14 @@ from . import opening_objects as objects
 from .alignment import across, line_up, space_out
 from .dimensions import GAP, format_length, measure_lines
 from .drawn import (
-    all_plans, find_building, keep_open, plan_object, read_plan, rebuild,
+    all_plans, find_building, keep_open, layout_of, plan_object, rebuild,
 )
 from .guides import Mark, face_length, face_span
 from .opening_mesh import Region
 from .opening_params import DOOR, WINDOW
-from .openings import Opening, Placed, free_length, pick, place, snap_centre
+from .openings import Opening, Placed, free_length, pick, place, raised, snap_centre
 from .overlay import draw_alignment, draw_guides, draw_lines, is_imperial, lift, screen_right
-from .plan import Layout
+from .state import paused
 from .storeys import level_of, storeys
 from .viewport_tool import DRAG_PIXELS, NAVIGATION, ViewportTool, is_tool_running
 
@@ -188,6 +189,11 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
         centre = snap_centre(layout, params, wall, side, along, grid, reach, self.marks)
         sides = [s for s in (0, 1) if not layout.is_inside((wall, s))]
         front = sides[0] if len(sides) == 1 else side  # Outer walls face outdoors.
+        if self.kind == WINDOW:  # Its height comes from the settings, except in a gable.
+            if z is not None and z > layout.plan.walls[wall].height and wall in layout.gables:
+                params = raised(layout, params, wall, centre, z, grid)
+            elif self.moving:
+                params = replace(params, bottom=self.bottom)
         placed = Placed(params, wall, centre, 1 - front if self.flipped else front)
         opening = Opening(params, placed.point(layout.plan), placed.front(layout))
         spot = (building.name, repr(opening))
@@ -208,19 +214,30 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
             obj = objects.create(building, plan_object(building), opening, settings.design)
         else:
             objects.move(building, obj, opening)
+            if self.kind == WINDOW:
+                with paused():
+                    objects.settings(obj).bottom = params.bottom
         self.building, self.preview = building.name, obj.name
         self.show(building)
 
     def find_marks(self, building, layout, wall, side, params) -> list[Mark]:
         """What lines up with the other doors and windows of the house."""
         present = [objects.read(o) for o in objects.objects_of(building) if o.name != self.preview]
-        marks = space_out(layout, wall, side, params.width, place(layout, present))
+        level, others = [], []
+        for p in place(layout, present):
+            if p and p.wall == wall and p.z0 >= layout.plan.walls[wall].height:
+                u0, u1 = p.extent(0, 0)
+                others.append((u0, u1, p.z0, p.z1))  # In the gable, so above this one.
+            else:
+                level.append(p)
+        marks = space_out(layout, wall, side, params.width, level)
+        marks += line_up(params.width, others)
         for storey in storeys(building):
             openings = [objects.read(o) for o in objects.objects_of(storey)]
             if storey == building or not openings:
                 continue
             try:
-                other = Layout(read_plan(plan_object(storey)))
+                other = layout_of(storey)
             except ValueError:  # A wall that is too short.
                 continue
             lift = level_of(storey) - level_of(building)
@@ -268,10 +285,12 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
     def pick_up(self, building, obj):
         self.moving = [(o.name, objects.snapshot(o)) for o in self.buildings()]
         self.kind = obj[objects.KIND_KEY]
-        source = plan_object(building)
+        self.bottom = objects.read(obj).params.bottom
         # Keep facing the way it does now.
-        layout = Layout(read_plan(source))
+        layout = layout_of(building)
         placed = place(layout, [objects.read(obj)])[0]
+        if self.bottom >= layout.plan.walls[placed.wall].height:  # Up in a gable.
+            self.bottom = template(bpy.context, self.kind).bottom if self.kind == WINDOW else 0.0
         sides = [s for s in (0, 1) if not layout.is_inside((placed.wall, s))]
         self.flipped = len(sides) == 1 and placed.front_side != sides[0]
         self.building, self.preview = building.name, obj.name
@@ -382,7 +401,7 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
             return
         source = plan_object(building)
         try:
-            layout = Layout(read_plan(source))
+            layout = layout_of(building)
         except ValueError:
             return
         placed = place(layout, [objects.read(obj)])[0]

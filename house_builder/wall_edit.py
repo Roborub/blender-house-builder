@@ -29,9 +29,9 @@ class Edit:
     def result(self) -> Plan:
         plan = Plan()
         for wall, (a, b) in zip(self.plan.walls, self.ends):
-            plan.add_wall(a, b, wall.height, wall.thickness)
+            plan.add_wall(a, b, wall.height, wall.thickness, wall.slope)
         for a, b, wall in self.extra:
-            plan.add_wall(a, b, wall.height, wall.thickness)
+            plan.add_wall(a, b, wall.height, wall.thickness, wall.slope)
         radii = {}
         for point, radius in (self.plan.curves if self.curves is None else self.curves).items():
             for wall, ends in zip(self.plan.walls, self.ends):

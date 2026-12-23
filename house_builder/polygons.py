@@ -180,11 +180,13 @@ def gable_edges(points: list[Point]) -> set[int]:
     return chosen
 
 
-def roof_slopes(points: list[Point], gables: set[int] = frozenset()):
+def roof_slopes(points: list[Point], gables: set[int] = frozenset(),
+                speeds: list[float] | None = None):
     """Faces of a roof that rises from every edge, one metre up per metre in.
 
     ``points`` is a counter-clockwise outline. Edges in ``gables`` get an upright
-    face instead of a slope. Returns ``(edge, corners)`` pairs with 3D corners.
+    face instead of a slope. ``speeds`` has the metres in per metre up where they differ.
+    Returns ``(edge, corners)`` pairs with 3D corners.
 
     The outline shrinks inwards step by step. Each step ends when an edge shrinks to
     nothing or a corner runs into another edge, and the outline may then fall apart
@@ -192,7 +194,7 @@ def roof_slopes(points: list[Point], gables: set[int] = frozenset()):
     """
     directions = _directions(points)
     normals = [(-d[1], d[0]) for d in directions]
-    speeds = [0.0 if i in gables else 1.0 for i in range(len(points))]
+    speeds = [0.0 if i in gables else speeds[i] if speeds else 1.0 for i in range(len(points))]
 
     def velocity(e0, e1):
         n0, n1 = normals[e0], normals[e1]

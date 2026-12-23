@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+from .attic import without
 from .exterior_params import ExteriorParams
 from .materials import TRIM, WALL
 from .meshdata import MeshData
@@ -57,7 +58,7 @@ def _covered(holes: list[Hole], placed, layout: Layout, side):
     return boxes
 
 
-def _width_at(hole: Hole, z: float):
+def width_at(hole: Hole, z: float):
     """Where a hole starts and ends at a height."""
     us = []
     for a, b in zip(hole.outline, hole.outline[1:] + hole.outline[:1]):
@@ -94,7 +95,8 @@ def add_siding(mesh: MeshData, layout: Layout, base: float, placed, params: Exte
             holes = holes_on(layout.plan, placed, e.side)
             if kind == "BATTENS":
                 boxes = _covered(holes, placed, layout, e.side)
-                _battens(mesh, at, d, out, ends, base, e.height, boxes, params.siding_size)
+                _battens(mesh, at, d, out, ends, base, e.height, boxes, params.siding_size,
+                         a[0] * d[0] + a[1] * d[1])
                 continue
             boxes = _covered(holes, placed, layout, e.side) if kind == "LOGS" else None
             _boards(mesh, at, d, out, ends, slants, base, e.height, holes, boxes,
@@ -119,7 +121,7 @@ def _boards(mesh, at, d, out, ends, slants, base, top, holes, boxes, profile, si
         """The holes at a height, as a start and an end. ``middle`` tells which holes count."""
         if boxes is not None:
             return [(b[0], b[1]) for b in boxes if b[2] < middle < b[3]]
-        return [_width_at(h, z) for h in holes if h.z0 < middle < h.z1]
+        return [width_at(h, z) for h in holes if h.z0 < middle < h.z1]
 
     def faces(z0, d0, z1, d1, normal):
         """What is left of a strip between the holes."""
@@ -172,22 +174,27 @@ def _boards(mesh, at, d, out, ends, slants, base, top, holes, boxes, profile, si
                                at(low, z, depth)], normal, WALL)
 
 
-def _battens(mesh, at, d, out, ends, base, top, boxes, spacing):
+def _battens(mesh, at, d, out, ends, base, top, boxes, spacing, first):
     width, depth = BATTEN
-    length = ends[1] - ends[0]
-    count = max(1, round(length / spacing))
-    for k in range(count):
-        u0 = ends[0] + length * (k + 0.5) / count - width / 2
-        u1 = u0 + width
-        if u0 < ends[0] or u1 > ends[1]:
-            continue
+    for u in _batten_places(ends, spacing, first):
+        u0, u1 = u - width / 2, u + width / 2
         low = base
-        for z0, z1 in sorted((b[2], b[3]) for b in boxes if b[0] < u1 and b[1] > u0):
+        for z0, z1 in sorted((min(b[2], top), b[3]) for b in boxes if b[0] < u1 and b[1] > u0):
             if z0 - low > 0.02:
                 _strip(mesh, at, d, out, u0, u1, low, z0, depth)
             low = max(low, z1)
         if top - low > 0.02:
             _strip(mesh, at, d, out, u0, u1, low, top, depth)
+
+
+def _batten_places(ends, spacing, first: float) -> list[float]:
+    """Every so far from the origin, so that those of a gable go on from those of its wall.
+
+    ``first`` is how far along from the origin zero is.
+    """
+    low, high = (first + e + side for e, side in zip(ends, (BATTEN[0] / 2, -BATTEN[0] / 2)))
+    return [k * spacing - first
+            for k in range(math.ceil(low / spacing), math.floor(high / spacing) + 1)]
 
 
 def _strip(mesh, at, d, out, u0, u1, z0, z1, depth):
@@ -234,7 +241,7 @@ def add_corner_boards(mesh: MeshData, layout: Layout, base: float, params: Exter
 RAKE = (0.14, 0.035)  # Width and depth of the boards along the slopes.
 
 
-def add_gable_siding(mesh: MeshData, roof, params: ExteriorParams) -> None:
+def add_gable_siding(mesh: MeshData, roof, params: ExteriorParams, tall=()) -> None:
     """The same boards on the upright ends of a roof, with a board along each slope."""
     if params.siding == "NONE" or not roof.slope:
         return
@@ -249,11 +256,19 @@ def add_gable_siding(mesh: MeshData, roof, params: ExteriorParams) -> None:
         def at(p, depth, a=a, d=d, out=out):
             return (a[0] + d[0] * p[0] + out[0] * depth, a[1] + d[1] * p[0] + out[1] * depth, p[1])
 
-        shape = simplify([((x - a[0]) * d[0] + (y - a[1]) * d[1], roof.top + h * roof.slope)
+        base = roof.low if i in roof.rakes else roof.top
+        shape = simplify([((x - a[0]) * d[0] + (y - a[1]) * d[1], base + h * roof.slope)
                           for x, y, h in corners])
         shape = shape if area(shape) > 0 else shape[::-1]
-        for piece in convex_pieces(shape):
-            _gable_boards(mesh, at, d, out, piece, roof.top, params)
+        cut = next((c for c in tall if c.matches(a, out)), None)
+        first = cut.flat((*a, 0.0))[0] if cut else 0.0
+        turn = 1.0 if cut and cut.along[0] * d[0] + cut.along[1] * d[1] > 0 else -1.0
+        boxes = [sorted(((b[0] - first) * turn, (b[1] - first) * turn)) + [b[2], b[3]]
+                 for b in cut.boxes] if cut else []
+        around = [[(u0, z0), (u1, z0), (u1, z1), (u0, z1)] for u0, u1, z0, z1 in boxes]
+        for piece in without(shape, around) if boxes else convex_pieces(shape):
+            _gable_boards(mesh, at, d, out, piece, base, params, [p[0] for p in shape],
+                          a[0] * d[0] + a[1] * d[1])
         ends = list(zip(shape, shape[1:] + shape[:1]))
         level = [abs(q[1] - p[1]) < 1e-4 for p, q in ends]
         inner = spread(shape, [0.0 if low else -RAKE[0] for low in level])[0]
@@ -271,15 +286,12 @@ def add_gable_siding(mesh: MeshData, roof, params: ExteriorParams) -> None:
                           (d[0] * normal[0], d[1] * normal[0], normal[1]), TRIM)
 
 
-def _gable_boards(mesh, at, d, out, shape, base, params):
+def _gable_boards(mesh, at, d, out, shape, base, params, us, first):
     top = max(p[1] for p in shape)
     size = params.siding_size
     if params.siding == "BATTENS":
-        us = [p[0] for p in shape]
         width, depth = BATTEN
-        count = max(1, round((max(us) - min(us)) / size))
-        for k in range(count):
-            u = min(us) + (max(us) - min(us)) * (k + 0.5) / count
+        for u in _batten_places((min(us), max(us)), size, first):
             strip = clip(clip(shape, (u - width / 2, 0.0), (1.0, 0.0)), (u + width / 2, 0.0),
                          (-1.0, 0.0))
             if len(strip) > 2 and abs(area(strip)) > 1e-3:

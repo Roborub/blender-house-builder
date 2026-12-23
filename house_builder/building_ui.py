@@ -356,7 +356,7 @@ class HOUSE_PT_building(bpy.types.Panel):
                     column.prop(settings, name)
 
         group("floor", *(("floor_thickness",) if settings is whole else ()))
-        group("ceiling")
+        group("ceiling", "vaulted")
         pitch = () if settings.roof == "FLAT" else ("roof_pitch",)
         group("roof", *pitch, "roof_overhang", "roof_thickness")
         group("base_trim", "base_size")

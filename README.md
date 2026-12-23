@@ -50,6 +50,7 @@ will do.
 | Round Corner | Drag a corner inwards to turn it into a curve, or type a radius. Drag it back to make it sharp again |
 | Remove Wall | Click walls to remove them, with their doors and windows |
 | Set Wall Size | Click walls to give them the panel's height and width |
+| Slope Roof | Drag the roof edge above a wall. See [Shape the roof](#shape-the-roof) |
 
 While moving, Esc puts everything back. Otherwise it finishes, and Ctrl + Z undoes the last
 change.
@@ -78,6 +79,35 @@ The settings below the list are the floor, ceiling, roof (flat, hip or gable) an
 the floor, the middle of the wall and the ceiling. They change only the highlighted room, or
 every room with **All Rooms**. Neighbouring rooms with the same roof settings share one roof.
 Set the roof to None for a terrace or a courtyard.
+
+### Shape the roof
+
+**Slope Roof** gives the roof its own slope above every outside wall. Point at the edge of the roof
+and drag:
+
+![Half a roof on a flat house, a second slope that meets it, and a gable on a wing](docs/slopes.png)
+
+| Input | Does |
+| --- | --- |
+| Drag up or down | Change the slope, in steps of 5 degrees. All the way up is a gable |
+| Hold Shift | Steps of 1 degree |
+| Type a number, then Enter | An exact slope in degrees |
+| G | Switch between a gable and a slope |
+| A | Back to what the roof does on its own |
+
+To start from nothing, choose a flat roof. The first edge you drag makes half a roof, up to the
+opposite wall. Drag that edge up too, and they meet. The slopes belong to the walls, so the roof
+follows when you move them. Not every mix of slopes can close, and then the edge turns red. The
+roof hangs over gables by its **Overhang**.
+
+![A window in a gable, and the room behind it with a ceiling that follows the roof](docs/attic.png)
+
+**Follow Roof**, below **Ceiling** under **Rooms and Roof**, opens a room up to the slopes. It can
+be on for one room and off for the next.
+
+Windows also go in gables. Move the window tool up there, and the window follows the mouse in
+height as well. With a flat ceiling it has to be above that ceiling, and its back is closed with a
+panel. With **Follow Roof** it can be anywhere, and shows inside the room too.
 
 Rooms keep their name and settings when walls move. A wall across a room cuts it in two, and
 the new room starts with the same settings. The list is that of the
