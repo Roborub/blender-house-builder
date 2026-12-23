@@ -7,7 +7,7 @@ to undo: without the window, the next build makes a whole wall again.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from .guides import Mark, face_length, parts, strongest
 from .materials import FLOOR, PLASTER
@@ -18,6 +18,8 @@ from .plan import Layout, Plan, Point, lerp, nearest_wall, segment_position
 
 ON_WALL = 0.05  # How far from a wall's surface an opening still belongs to it.
 EDGE = 0.01  # Wall left between a hole and the end or top of its wall.
+
+LOWER_ROOF = 0.25  # Kept free for its thickness.
 
 
 @dataclass(frozen=True)
@@ -35,6 +37,12 @@ class Gable:
 
     top: list[Point]  # The underside of the roof, in metres along the wall and up.
     open: bool  # Whether the room behind it reaches up there too.
+    ceilings: tuple[float, ...] = ()  # Flat ones that are higher than the wall.
+    roof: list[Point] = field(default_factory=list)  # A lower one against the wall.
+
+    def hollow(self, z: float) -> bool:
+        """Whether an opening from this height up has no room behind it."""
+        return not self.open or any(z >= ceiling - 1e-4 for ceiling in self.ceilings)
 
     def height(self, u: float) -> float:
         for (u0, z0), (u1, z1) in zip(self.top, self.top[1:]):
@@ -140,6 +148,13 @@ def _problem(layout: Layout, placed: Placed, others) -> str:
             return "It doesn't fit under the roof"
         if not gable.open and placed.z0 - max(EDGE, below) < wall.height - 1e-4:
             return "It goes through the ceiling"
+        if any(placed.z0 - below < ceiling - 1e-4 and placed.z1 + above > ceiling + 1e-4
+               for ceiling in gable.ceilings):
+            return "It goes through the ceiling"
+        if gable.roof:
+            heights = [replace(gable, top=gable.roof).height(u) for u in (u0 - side, u1 + side)]
+            if placed.z1 + above > min(heights) and placed.z0 - below < max(heights) + LOWER_ROOF:
+                return "It goes through the lower roof"
     for other in others:
         if other.wall != placed.wall:
             continue

@@ -9,7 +9,8 @@ import math
 from dataclasses import dataclass, field, replace
 
 from .building_params import BuildingParams
-from .attic import cut_face, cut_slope, cuts, follows, rise, slopes_above, vault, without
+from .attic import cut_face, cut_slope, cuts, follows, has_cap, planes, rise
+from .attic import sheet_inside, slopes_above, vault, without
 from .dormers import add_dormer, settle
 from .eaves import RoofEdge, add_eaves, add_gable_vents, add_gutters, add_ridge_vents
 from .exterior_params import ExteriorParams, StepParams
@@ -27,7 +28,8 @@ from .polygons import (
     clip, convex_hull, convex_pieces, gable_edges, is_simple, mitres, roof_slopes, simplify,
 )
 from .regions import combine, joined, pieces, Shape, spread
-from .shaped_roof import add_shaped, raised_collision
+from .shaped_roof import add_shaped, highest, lowest, raised_collision
+from .shape import all_sheets, from_slopes, has_shape, inner_point
 from .siding import add_corner_boards, add_gable_siding, add_siding, width_at
 from .solids import DOWN, UP, prism, rectangle, square
 from .supports import add_supports, collision as support_collision
@@ -108,7 +110,7 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
         for dormer in standing:
             style = styles[max(0, dormer.room)]
             add_dormer(parts, dormer, exterior, choice(CEILING, style.ceiling_material))
-    slopes = slopes_above(layout, styles, edges)
+    found = planes(edges) if any(s.vaulted for s in styles) else []
     add_siding(parts["Siding"], layout, base, placed, exterior)
     add_corner_boards(parts["Siding"], layout, base, exterior)
 
@@ -139,6 +141,7 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
         style, room = style_of[id(below)], number[id(below)]
         if (follows(layout, below, style) and loop in upper.rooms
                 and not _is_nested(upper, loop)):
+            slopes = slopes_above(layout, below, style, found)
             vault(parts["Ceiling"], simplify(loop.points), height,
                   slopes, in_room(choice(CEILING, style.ceiling_material), room),
                   in_room(choice(PLASTER, style.wall_material), room), tall,
@@ -146,7 +149,7 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
             if slopes:
                 continue  # No crown, because the walls go on.
         elif layout.sheet_over(below):  # Only its walls go on.
-            rise(parts["Ceiling"], layout.sheet_over(below), loop.points, height,
+            rise(parts["Ceiling"], sheet_inside(layout, below, style), loop.points, height,
                  in_room(choice(PLASTER, style.wall_material), room), tall)
             continue
         elif style.ceiling and loop in upper.rooms and not _is_nested(upper, loop):
@@ -340,6 +343,62 @@ def roof_edges(layout: Layout, styles, above, shaped: bool = True) -> list[RoofE
     return edges
 
 
+def with_shape(plan: Plan, styles, above) -> Plan:
+    """The plan with the roofs that its rooms' settings give it as sheets, to be shaped by hand.
+
+    Those that were shaped before stay. So do roofs with steps, like next to the storey above.
+    """
+    layout = Layout(Plan(list(plan.points), list(plan.walls)))
+    if len(layout.rooms) != len(styles):
+        return plan
+    shaped = [sheet.outline for sheet in all_sheets(plan) if has_shape(plan, sheet)]
+    heights = _building_heights(layout)
+    slope_of = _wall_slopes(layout)
+    for sheet in all_sheets(plan):
+        if sheet.outline in shaped:
+            continue
+        rooms = [(r, s) for r, s in zip(layout.rooms, styles)
+                 if not _is_nested(layout, r) and sheet.covers(inner_point(r.centre))]
+        if not rooms or any(shape for shape in combine(
+                [[r.centre for r, _ in rooms], above],
+                lambda u: None if None in u else True).values()):
+            continue
+        level = heights[rooms[0][0].component]
+
+        def kind(under, rooms=rooms):
+            style = None if under[0] is None else rooms[under[0]][1]
+            if style is None or style.roof == "NONE":
+                return None
+            return style.roof, 0.0 if style.roof == "FLAT" else style.roof_pitch
+
+        slopes = []
+        for (roof, pitch), shapes in combine([[r.centre for r, _ in rooms]], kind).items():
+            params = BuildingParams(roof=roof, roof_pitch=pitch or 45.0)
+            for shape in shapes:
+                for hole in shape.holes:
+                    shape = joined(shape, hole)
+                nothing = [0.0] * len(shape.points)
+                seams = {i for i, beside in enumerate(shape.beside) if beside is None}
+                ends = zip(shape.points, shape.points[1:] + shape.points[:1])
+                angles = [slope_of(p, q) if beside == (None,) else 0.0
+                          for (p, q), beside in zip(ends, shape.beside)]
+                _, edge, _, upright, _, _, found = roof_shape(
+                    shape.points, nothing, nothing, seams, params, bool(shape.holes), angles)
+                if found is None:
+                    if roof == "FLAT":
+                        continue
+                    slopes = None  # It has no slopes that could be kept.
+                    break
+                steep = math.tan(math.radians(params.roof_pitch))
+                slopes += [[(x, y, level + h * steep) for x, y, h in corners]
+                           for k, corners in found if k not in upright]
+            if slopes is None:
+                break
+        if slopes:
+            plan = from_slopes(plan, sheet, slopes) or plan
+    return plan
+
+
 def pitch_above(edges: list[RoofEdge], layout: Layout, wall: int) -> float | None:
     """How steep the roof above an outside wall is: 90 for a gable, None without a roof."""
     found = _piece_above(edges, layout, wall)
@@ -374,10 +433,18 @@ def find_gables(layout: Layout, styles, above) -> dict[int, Gable]:
                           bool(room and follows(layout, layout.loop_of[(i, side)], room)))
     for i in range(layout.straight if layout.sheets else 0):  # Walls between rooms go up too.
         if i not in result and layout.is_inside((i, 0)) and layout.is_inside((i, 1)):
-            sheet = layout.sheet_over(layout.loop_of[(i, 0)])
-            top = sheet and sheet.profile(*layout.plan.ends(layout.plan.walls[i]))
+            top = highest(layout, i)
             if top:
-                result[i] = Gable(top, True)
+                result[i] = Gable(top, True, roof=lowest(layout, i))
+    for i, gable in result.items():
+        found = set()
+        for side in ((i, 0), (i, 1)):
+            loop = layout.loop_of[side]
+            style = style_of.get(id(loop if id(loop) in style_of else layout.enclosing_room(loop)))
+            if layout.is_inside(side) and style and has_cap(style) and layout.sheet_over(loop):
+                found.add(max(style.ceiling_height, layout.plan.walls[i].height))
+        if found:
+            result[i] = replace(gable, ceilings=tuple(sorted(found)))
     return result
 
 
@@ -687,11 +754,11 @@ def _walls(mesh: MeshData, layout: Layout, base: float, placed, upper: Layout, k
             reveal(mesh, front, lambda u, z: other(length - u, z), holes, low, high,
                    layout.direction((i, 0)), plaster((i, 0)), threshold(i))
         gable = layout.gables.get(i)
-        if gable and not gable.open:  # The space behind the window is no room, so close it.
+        if gable and (gable.ceilings or not gable.open):  # The space behind the window is no room, so close it.
             side = (i, 0) if layout.is_inside((i, 0)) else (i, 1)
             at, d = surface(side), layout.direction(side)
             for hole in holes_on(layout.plan, placed, side):
-                if hole.z0 >= wall.height:
+                if hole.z0 >= wall.height and gable.hollow(hole.z0):
                     mesh.face([at(*c) for c in hole.outline], (d[1], -d[0], 0.0), plaster(side))
     for i, wall in enumerate(walls):
         outline = _footprint(layout, i)

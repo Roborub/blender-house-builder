@@ -18,7 +18,7 @@ from .openings import place
 from .guides import wall_span
 from .overlay import draw_guides, draw_lines, is_imperial
 from .plan import Layout, Plan, segment_position
-from .slope_mode import SlopeMode
+from .slope_mode import SHAPE_KEYS, SlopeMode
 from .viewport_tool import (
     DIGITS, DRAG_PIXELS, NAVIGATION, REACH_PIXELS, ViewportTool, box_lines, is_tool_running,
 )
@@ -46,7 +46,7 @@ MODES = (
      "TRASH", "Click a wall to remove it"),
     ("SIZE", "Set Wall Size", "Click walls to give them the height and width in this panel",
      "MOD_SOLIDIFY", "Click a wall to give it the panel's height and width"),
-    ("SLOPE", "Slope Roof", "Click a wall to cut across the house, like a loop cut. Drag walls and "
+    ("SLOPE", "Slope Roof", "Click a wall to cut across the roof, like a loop cut. Drag walls and "
      "cuts up or down, and the roof and the rooms slope between them", "IPO_LINEAR",
      "Click a wall to cut, or drag a wall or cut up or down"),
 )
@@ -91,7 +91,7 @@ class HOUSE_OT_edit_walls(SlopeMode, ViewportTool, bpy.types.Operator):
 
     def switch(self, context, mode):
         self.put_back()
-        self.mode = mode
+        self.mode, self.drawing = mode, None
         self.wall = self.corner = self.spot = None
         self.clear_shape()
         self.show_inside()
@@ -128,7 +128,8 @@ class HOUSE_OT_edit_walls(SlopeMode, ViewportTool, bpy.types.Operator):
                         self.put_down()
                         if self.mode == "SLOPE" and not self.held:
                             self.aim(context, event)
-                    elif self.mode == "SLOPE" and self.part["kind"] == "WALL":
+                    elif self.mode == "SLOPE" and self.part["kind"] == "WALL" and (
+                            not self.held.get("slide")):
                         self.add_cut(bpy.data.collections[self.building])
                         self.aim(context, event)
         elif not press:
@@ -146,13 +147,13 @@ class HOUSE_OT_edit_walls(SlopeMode, ViewportTool, bpy.types.Operator):
             self.put_back()
         elif event.type in {"RET", "NUMPAD_ENTER"} and self.held:
             self.put_down()
+        elif event.type in {"ESC", "RIGHTMOUSE"} and self.drawing:
+            self.drawing = None
+            self.aim(context, event)
         elif event.type in {"ESC", "RIGHTMOUSE", "RET", "NUMPAD_ENTER"}:
             return self.finish(context)
-        elif self.mode == "SLOPE" and event.type in {"X", "DEL", "A"}:
-            if event.type == "A":
-                self.reset_shape()
-            else:
-                self.remove_cut()
+        elif self.mode == "SLOPE" and event.type in SHAPE_KEYS:
+            self.press_key(event)
             self.aim(context, event)
         elif event.type == "M":
             settings = context.scene.house_builder_wall
@@ -276,7 +277,7 @@ class HOUSE_OT_edit_walls(SlopeMode, ViewportTool, bpy.types.Operator):
 
     def change(self, building, plan):
         """Show a finished change, and remember what was there before."""
-        before = (building.name, self.plan, objects.snapshot(building),
+        before = (building.name, self.old or self.plan, objects.snapshot(building),
                   fixtures.snapshot(building))
         try:
             rebuild(building, plan)
@@ -413,7 +414,7 @@ class HOUSE_OT_edit_walls(SlopeMode, ViewportTool, bpy.types.Operator):
                 return  # Can't stay here.
             self.held = None
             return
-        self.history.append((building.name, self.plan, self.held["openings"], self.held["fixtures"]))
+        self.history.append((building.name, self.old or self.plan, self.held["openings"], self.held["fixtures"]))
         self.last = building.name
         self.held = self.pressed = None
         self.typed = self.note = ""
@@ -426,12 +427,13 @@ class HOUSE_OT_edit_walls(SlopeMode, ViewportTool, bpy.types.Operator):
         if not self.held:
             return
         held, self.held = self.held, None
+        plan = self.old or self.plan
         self.pressed = None
         self.typed = self.message = self.note = ""
         self.wall = self.corner = None
         self.clear_shape()
         if held["edit"]:
-            self.restore(self.building, self.plan, held["openings"], held["fixtures"])
+            self.restore(self.building, plan, held["openings"], held["fixtures"])
 
     note = ""
 
@@ -495,8 +497,10 @@ class HOUSE_OT_edit_walls(SlopeMode, ViewportTool, bpy.types.Operator):
         parts = [label]
         if self.typed:
             what = {"ROUND": "Radius", "SLOPE": "Height"}.get(self.mode, "Distance")
+            if self.held.get("slide"):
+                what = "Distance"
             parts.append(f"{what}: {self.typed}_")
-        elif self.mode == "SLOPE" and self.part:
+        elif self.mode == "SLOPE" and (self.part or self.drawing):
             parts += self.shape_text(context)
         elif self.held and self.mode == "ROUND":
             parts.append(f"Radius {format_length(self.offset, is_imperial(context))}"

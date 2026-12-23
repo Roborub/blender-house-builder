@@ -11,6 +11,7 @@ from .openings import Hole, Placed, holes_on
 from .plan import Layout, Point, area, contains
 from .polygons import convex_pieces, simplify
 from .regions import combine, pieces
+from .shape import capped
 
 UP = (0.0, 0.0, 1.0)
 DOWN = (0.0, 0.0, -1.0)
@@ -142,10 +143,20 @@ def follows(layout: Layout, room, style) -> bool:
     return bool(style.ceiling and (style.vaulted or layout.sheet_over(room)))
 
 
-def slopes_above(layout: Layout, styles, roofs: list[RoofEdge]):
-    """What ``planes`` finds, and the sheets of roofs that were shaped by hand."""
-    found = planes(roofs) if any(s.vaulted for s in styles) else []
-    return found + [slope for sheet in layout.sheets for slope in sheet.slopes()]
+def sheet_inside(layout: Layout, room, style):
+    """The sheet that a room reaches up to, which is level from its flat ceiling on."""
+    sheet = layout.sheet_over(room)
+    return capped(sheet, style.ceiling_height) if sheet and has_cap(style) else sheet
+
+
+def has_cap(style) -> bool:
+    return style.ceiling and style.flat_ceiling
+
+
+def slopes_above(layout: Layout, room, style, found: list) -> list:
+    """The slopes over a room: of a sheet that was shaped by hand, or else what ``planes`` found."""
+    sheet = sheet_inside(layout, room, style)
+    return sheet.slopes() if sheet else found
 
 
 def vault(ceiling: MeshData, room: list[Point], height: float, slopes, material: str,
@@ -198,10 +209,11 @@ def rise(mesh: MeshData, sheet, points, height: float, plaster: str, found: list
 
 def spaces(layout: Layout, styles, roofs: list[RoofEdge]) -> list:
     """The space under the slopes in rooms that reach up there: convex outlines and heights."""
-    slopes = slopes_above(layout, styles, roofs)
+    found = planes(roofs) if any(s.vaulted for s in styles) else []
     result = []
     for room, style in zip(layout.rooms, styles):
-        if not (slopes and follows(layout, room, style)):
+        slopes = slopes_above(layout, room, style, found) if follows(layout, room, style) else []
+        if not slopes:
             continue
         shapes = combine([[simplify(room.points)], [outline for outline, _ in slopes]],
                          lambda u: u[1] if u[0] is not None else None)

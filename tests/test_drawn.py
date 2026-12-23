@@ -12,7 +12,7 @@ from mathutils import Matrix  # noqa: E402
 import house_builder  # noqa: E402
 from house_builder import icons, opening_objects, opening_ui, room_records  # noqa: E402
 from house_builder.drawn import (  # noqa: E402
-    ROOF_FAILED, add_storey, find_building, layout_of, new_building, plan_object, read_plan,
+    ROOF_FAILED, add_storey, find_building, layout_of, new_building, own_roof, plan_object, read_plan,
     rebuild, remove_building,
 )
 from house_builder.export import export_building  # noqa: E402
@@ -692,3 +692,41 @@ def test_new_material_reaches_unchanged_parts(building):
     roof.data.materials[0] = bpy.data.materials.new("Other")
     rebuild(building)
     assert parts(building)["Roof"].data.materials[0].name == "homebuilder_Roof_1"
+
+
+def test_a_room_with_a_roof_of_its_own(building):
+    plan = read_plan(plan_object(building))
+    for a, b in (((4, 1), (7, 1)), ((7, 1), (7, 3)), ((7, 3), (4, 3))):
+        plan.add_wall(a, b, 2.7, 0.15)
+    rebuild(building, plan)
+    source = plan_object(building)
+    settings = source.house_builder
+    bpy.context.view_layer.objects.active = source
+    settings.room_scope = "ONE"
+    settings.active_room = next(i for i, r in enumerate(settings.rooms)
+                                if max(p[0] for p in room_records.outline(r)) > 6)
+    outline = room_records.outline(settings.rooms[settings.active_room])
+    assert bpy.ops.house_builder.own_roof() == {"FINISHED"}
+    assert own_roof(source, outline)
+    plan = read_plan(source)
+    assert len(plan.apart) == 1 and len(sheets_of(plan)) == 2 and plan.folds
+    sheet = next(s for s in sheets_of(plan) if s.group)
+    rebuild(building, with_heights(plan, sheet, {
+        i: p[2] - 1 for i, p in enumerate(sheet.points)}))
+    lower = read_plan(source)
+    assert min(lower.apart[0].tops.values()) == pytest.approx(1.7)
+    assert bpy.ops.house_builder.own_roof() == {"FINISHED"}
+    assert not own_roof(source, outline) and not read_plan(source).apart
+    # Its ceiling can be level, and other rooms can keep following the roof.
+    settings.rooms[0].flat_ceiling = True
+    settings.rooms[0].ceiling_height = 2.8
+    assert not settings.rooms[1].flat_ceiling
+
+
+def test_cuts_from_older_files_still_load(building):
+    source = plan_object(building)
+    source["house_builder_folds"] = "[[[2, 0, 3.5], [2, 4, 3.5]]]"
+    plan = read_plan(source)
+    assert plan.folds[0].loose == (False, False)
+    rebuild(building)
+    assert read_plan(source).folds == plan.folds

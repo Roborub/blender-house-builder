@@ -7,7 +7,8 @@ from dataclasses import dataclass, replace
 
 from .guides import nearest
 from .openings import Opening
-from .plan import Layout, Loop, Plan, Point, Wall, crossing, lerp, nearest_wall, segment_position
+from .plan import MERGE_DISTANCE, Apart, Fold, Layout, Loop, Plan, Point, Wall, crossing, lerp
+from .plan import nearest_wall, segment_position
 
 PARALLEL = 1e-3  # Sine of the angle below which walls count as one straight line.
 FLAT = 0.2  # Below this, a wall can't slide along its neighbour without running far off.
@@ -32,6 +33,7 @@ class Edit:
             plan.add_wall(a, b, wall.height, wall.thickness, wall.slope)
         for a, b, wall in self.extra:
             plan.add_wall(a, b, wall.height, wall.thickness, wall.slope)
+        plan.apart = [Apart(room.spot) for room in self.plan.apart]
         radii = {}
         for point, radius in (self.plan.curves if self.curves is None else self.curves).items():
             for wall, ends in zip(self.plan.walls, self.ends):
@@ -39,11 +41,30 @@ class Edit:
                     radii[ends[0 if wall.a == point else 1]] = radius
         plan.curve_at(radii)
         for wall, ends in zip(self.plan.walls, self.ends):
-            plan.top_at({end: self.plan.tops[i] for i, end in zip((wall.a, wall.b), ends)
-                         if i in self.plan.tops})
-        plan.folds = list(self.plan.folds)
+            for group in range(len(plan.apart) + 1):
+                tops = self.plan.tops_of(group)
+                plan.top_at({end: tops[i] for i, end in zip((wall.a, wall.b), ends) if i in tops},
+                            group)
+        plan.folds = [self._follow(fold) for fold in self.plan.folds]
         plan.curve_steps = self.plan.curve_steps
         return plan
+
+    def _follow(self, fold: Fold) -> Fold:
+        """A cut in the roof with the ends that were at a corner still there."""
+        points = list(fold.points)
+        for k in (0, -1):
+            for wall, ends in zip(self.plan.walls, self.ends):
+                for i, end in zip((wall.a, wall.b), ends):
+                    if math.dist(self.plan.points[i], points[k][:2]) < MERGE_DISTANCE:
+                        points[k] = (*end, points[k][2])
+                        break
+        if points == list(fold.points) or math.dist(points[0][:2], points[-1][:2]) < 0.05:
+            return fold
+        first, last = points[0][:2], points[-1][:2]
+        old = fold.points[0][:2], fold.points[-1][:2]
+        between = [(*lerp(first, last, math.dist(old[0], p[:2]) / math.dist(*old)), p[2])
+                   for p in points[1:-1]]
+        return Fold((points[0], *between, points[-1]), fold.loose)
 
     def carry(self, openings: list[Opening], walls: list[int | None]) -> list[Opening]:
         """The doors and windows in their new places. ``walls`` says where each one was."""

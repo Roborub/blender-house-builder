@@ -50,7 +50,7 @@ will do.
 | Round Corner | Drag a corner inwards to turn it into a curve, or type a radius. Drag it back to make it sharp again |
 | Remove Wall | Click walls to remove them, with their doors and windows |
 | Set Wall Size | Click walls to give them the panel's height and width |
-| Slope Roof | Click a wall to cut across the house, and drag walls and cuts up or down. See [Shape the roof](#shape-the-roof) |
+| Slope Roof | Cut the roof like a mesh, and drag walls and cuts up or down. See [Shape the roof](#shape-the-roof) |
 
 While moving, Esc puts everything back. Otherwise it finishes, and Ctrl + Z undoes the last
 change.
@@ -82,8 +82,9 @@ Set the roof to None for a terrace or a courtyard.
 
 ### Shape the roof
 
-**Slope Roof** shapes the roof like a mesh. Click a wall to cut across the house, like a loop cut.
-Drag the walls beside the cuts down, and the roof slopes from the cuts to them:
+**Slope Roof** shapes the roof like a mesh. It starts from the roof that is there, with its hips
+and ridges as cuts. Click a wall to cut across the house, like a loop cut. Drag the walls beside the
+cuts down, and the roof slopes from the cuts to them:
 
 ![A cut across the house, both side walls pulled down, one cut pulled up, and the room inside](docs/slopes.png)
 
@@ -91,17 +92,32 @@ Drag the walls beside the cuts down, and the roof slopes from the cuts to them:
 | --- | --- |
 | Click a wall | Cut straight across the house from there. Halves, thirds and quarters pull |
 | Drag a wall up or down | Raise or lower that side of the house |
-| Drag a cut, or a point on it | Raise or lower the whole cut. Where two cuts cross, only that point |
-| Hold Ctrl | Only the point under the mouse while dragging, no guides while cutting |
+| Drag a cut, or a point on it | Raise or lower the whole cut. Where cuts meet, only that point |
+| S | New cuts stop at the next cut, instead of going on to the other wall |
+| D | Draw a cut from one place to another, in any direction. It can stop anywhere |
+| G | Move the cut or point under the mouse sideways. Click to drop it |
+| F | A small front gable on the wall under the mouse. Move it with G on its ridge |
+| Hold Ctrl | The whole roof while dragging a wall, only one point while dragging a cut, no guides while cutting |
 | Hold Shift | No snapping. Otherwise heights go in steps of 5 cm, or level with another point |
 | Type a number, then Enter | An exact height |
 | X | Remove the cut under the mouse |
+| T | A flat top without cuts, to start from nothing |
 | A | Back to the roof from the settings: flat, hip or gable |
 
-The first cut or drag starts from a flat top and replaces the automatic roof. The rooms change
-along: walls, ceilings and collision reach up to the roof. One cut that goes up is a gable roof, a
+The rooms change along: walls, ceilings and collision reach up to the roof. One cut that goes up is a gable roof, a
 house without cuts and one high wall gets a shed roof, and cuts that cross make ridges that meet.
-Doors and windows that no longer fit are pointed out. Roofs around a courtyard can't be shaped yet.
+Doors and windows that no longer fit are pointed out. A roof that leans on the floor above it starts
+as a flat top, and so does a gable roof around a courtyard.
+
+![A front gable, a garage with a lower roof, a room with a flat ceiling, and a roof around a courtyard](docs/roofs.png)
+
+Two settings under **Rooms and Roof** go with it:
+
+- **Separate Roof**, with one room selected, gives it a roof of its own. Hold Ctrl and drag one of its
+  walls to lower or raise all of it, like on a garage. The wall between goes on up to the higher roof,
+  and windows fit in there too.
+- **Flat Ceiling** keeps a room's ceiling level at **Ceiling Height**, with an attic above. It is there
+  once the roof has been shaped, and follows the roof where that is lower.
 
 ![A window in a gable, and the room behind it with a ceiling that follows the roof](docs/attic.png)
 

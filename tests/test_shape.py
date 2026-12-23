@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 
 from house_builder.building import (
-    build_collision, build_parts, find_gables, footprint, roof_edges, vaulted_rooms,
+    build_collision, build_parts, find_gables, footprint, roof_edges, vaulted_rooms, with_shape,
 )
 from house_builder.building_params import BuildingParams
 from house_builder.dormers import Dormer
@@ -16,7 +16,8 @@ from house_builder.opening_params import DOOR, WINDOW, design
 from house_builder.openings import Opening, place
 from house_builder.plan import Layout, Plan, area
 from house_builder.shape import (
-    LOWEST, all_sheets, holed, sheets_of, with_cut, with_heights, without_cut, without_shape,
+    LOWEST, all_sheets, flattened, sheets_of, slid, stop_at, with_cut, with_gable, with_heights,
+    with_own_roof, with_point_at, without_cut, without_shape,
 )
 from house_builder.wall_edit import move_wall
 from test_attic import vector
@@ -53,7 +54,7 @@ def parts_of(plan, openings=(), exterior=ExteriorParams(), dormers=(), **setting
     return layout, placed, build_parts(layout, params, placed, exterior=exterior, dormers=dormers)
 
 
-def assert_closed(layout, parts, gap=0.02):
+def assert_closed(layout, parts, gap=0.02, area_gap=0.02):
     """No room and no roof has a gap: what faces one way is as large as what faces the other."""
     inside = [0.0, 0.0, 0.0]
     for name in ("Walls", "Floor", "Ceiling"):
@@ -67,7 +68,7 @@ def assert_closed(layout, parts, gap=0.02):
     for i, material in enumerate(roof.materials):
         if material != WALL:
             outside = [s + v for s, v in zip(outside, vector(roof, i))]
-    assert outside[2] == pytest.approx(sum(abs(area(p)) for p in footprint(layout)), abs=0.02)
+    assert outside[2] == pytest.approx(sum(abs(area(p)) for p in footprint(layout)), abs=area_gap)
 
 
 def test_a_cut_changes_nothing_until_it_moves():
@@ -237,4 +238,210 @@ def test_round_corners_and_courtyards():
     ring = draw([(3, 3), (6, 3), (6, 6), (3, 6)], plan=ring)
     ring.add_wall((0, 3), (3, 3), 2.7, 0.15)
     ring.add_wall((6, 6), (9, 6), 2.7, 0.15)
-    assert not holed(ring, (0, 1)) and with_cut(ring, (1, 0), (1, 9))
+    assert with_cut(ring, (1, 0), (1, 9))
+
+
+# Cuts that stop, slant and slide
+
+
+def started(plan, roof="HIP", own=None):
+    if own:
+        plan = with_own_roof(plan, own, True)
+    return with_shape(plan, [BuildingParams(roof=roof)] * len(Layout(plan).rooms), [])
+
+
+def check(plan, area_gap=0.02, **settings):
+    layout, _, parts = parts_of(plan, **settings)
+    for name, mesh in parts.items():
+        assert_clean(mesh, name)
+    assert_closed(layout, parts, area_gap=area_gap)
+    return layout
+
+
+def test_a_cut_can_stop_at_another_one():
+    plan = with_cut(draw(HOUSE), (3, 0), (3, 6))
+    (sheet,) = sheets_of(plan)
+    stop = stop_at(sheet, (0, 3), (1, 3))
+    assert stop == pytest.approx((3, 3)) and stop_at(sheet, (9, 7), (9, 8)) is None
+    plan = with_cut(plan, (0, 3), stop, (False, True))
+    assert plan.folds[1].points == ((0, 3, 2.7), (3, 3, 2.7)) and plan.folds[1].loose == (False, True)
+    plan = lifted(plan, lambda x, y: (x, y) == (0, 3), 4.0)
+    (sheet,) = sheets_of(plan)
+    assert sheet.height((1.5, 3)) == pytest.approx(3.35) and sheet.height((6, 3)) == pytest.approx(2.7)
+    check(plan)
+    assert not without_cut(plan, 0).folds  # The other one has nothing to stop at.
+    # One that ends in the open changes nothing until others meet it.
+    alone = with_cut(draw(HOUSE), (2, 2), (5, 4), (True, True))
+    assert len(sheets_of(alone)[0].patches) == 1
+    for a, b in (((5, 4), (7, 2)), ((7, 2), (2, 2))):
+        alone = with_cut(alone, a, b, (True, True))
+    alone = lifted(alone, lambda x, y: 1 < x < 8 and 1 < y < 5, 3.5)
+    assert sheets_of(alone)[0].height((5, 3)) == pytest.approx(3.5)
+    check(alone)
+
+
+def test_slanted_cuts_and_points_that_move():
+    plan = lifted(with_cut(draw(HOUSE), (2, 0), (5, 6)), lambda x, y: x in (2, 5), 4.0)
+    assert sheets_of(plan)[0].height((3.5, 3)) == pytest.approx(4.0)
+    check(plan)
+    (sheet,) = sheets_of(plan)
+    end = next(i for i, p in enumerate(sheet.points) if p[:2] == (5, 6))
+    moved = with_point_at(plan, sheet, end, (6.5, 5.0))  # It stays on its wall.
+    assert moved.folds[0].points[-1] == pytest.approx((6.5, 6, 4.0))
+    check(moved)
+    assert with_point_at(plan, sheet, 0, (1, 1)) is None  # A corner of the walls.
+    hip = started(draw(HOUSE))
+    (sheet,) = sheets_of(hip)
+    top = next(i for i, p in enumerate(sheet.points) if p[:2] == pytest.approx((3, 3)))
+    check(with_point_at(hip, sheet, top, (2, 2.5)))
+
+
+def test_cuts_slide_sideways():
+    plan = trapezoid()
+    plan = with_cut(plan, (3, 2), (6, 2), (True, True))
+    (sheet,) = sheets_of(plan)
+    moved = slid(plan, sheet, 0, (-1.0, 0.0))
+    assert [p[0] for p in moved.folds[0].points] == pytest.approx([2] * len(moved.folds[0].points))
+    assert moved.folds[2].points[0] == pytest.approx((2, 2, 2.7))  # It still ends there.
+    assert sheets_of(moved)[0].height((2, 4)) == pytest.approx(2.7)
+    check(moved)
+    assert slid(plan, sheet, 0, (-4.0, 0.0)) is None
+    gable = with_gable(started(draw(HOUSE), "GABLE"), sheets_of(started(draw(HOUSE), "GABLE"))[0],
+                       (4.5, 0), 3.0, 30.0)
+    (sheet,) = sheets_of(gable)
+    both = slid(gable, sheet, 1, (1.5, 0.0))  # The ridge takes the whole gable along.
+    assert sorted(f.points[0][0] for f in both.folds[1:]) == pytest.approx([4.5, 6.0, 7.5])
+    check(both)
+
+
+# Starting from the roof that is there
+
+
+@pytest.mark.parametrize("roof", ["HIP", "GABLE"])
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+def test_the_shape_starts_as_the_roof_that_is_there(shape, roof):
+    plan = draw(SHAPES[shape], thickness=0.2)
+    layout = Layout(plan)
+    before = roof_edges(layout, [BuildingParams(roof=roof, roof_overhang=0.0)], [])[0]
+    after = started(plan, roof)
+    (sheet,) = sheets_of(after)
+    ridge = before.low + before.slope * max(p[2] for _, face in before.slopes for p in face)
+    # The slopes start at the middle of the walls now, and not at their outside.
+    assert max(p[2] for p in sheet.points) == pytest.approx(ridge, abs=0.1)
+    check(after, roof=roof)
+    cut = with_cut(after, *(sheet.outline[0], sheet.outline[2]))
+    if cut:
+        for p in [(sum(q[0] for q in patch) / len(patch), sum(q[1] for q in patch) / len(patch))
+                  for patch, _ in sheet.patches]:
+            if sheet.height(p) is not None:
+                assert sheets_of(cut)[0].height(p) == pytest.approx(sheet.height(p), abs=2e-3)
+
+
+def test_roofs_that_stay_as_they_are():
+    plan = trapezoid()
+    assert started(plan).folds == plan.folds and not started(draw(HOUSE), "FLAT").folds
+    assert not with_shape(draw(HOUSE), [BuildingParams()], [HOUSE]).folds  # Under another floor.
+    hip = started(draw(HOUSE))
+    flat = flattened(hip, sheets_of(hip)[0])
+    assert not flat.folds and {p[2] for p in sheets_of(flat)[0].points} == {2.7}
+
+
+def test_a_small_front_gable_on_a_plain_house():
+    for roof in ("HIP", "GABLE"):
+        plan = started(draw(HOUSE), roof)
+        (sheet,) = sheets_of(plan)
+        gable = with_gable(plan, sheet, (4.5, 0), 3.0, 40.0)
+        assert len(gable.folds) == len(plan.folds) + 3
+        layout = check(gable, roof=roof)
+        assert layout.gables[0].height(4.5) == pytest.approx(2.7 + 1.5 * 0.8391, abs=1e-3)
+        assert with_gable(gable, sheets_of(gable)[0], (4.5, 6), 2.0, 30.0)
+    flat = draw(HOUSE)
+    assert with_gable(flat, all_sheets(flat)[0], (4.5, 0), 3.0, 40.0) is None
+
+
+# Roofs of their own
+
+
+GARAGES = {"flush": [(9, 0), (13, 0), (13, 6), (9, 6)], "small": [(9, 1), (13, 1), (13, 5), (9, 5)],
+           "long": [(9, 2), (13, 2), (13, 9), (9, 9)], "corner": [(9, 0), (13, 0), (13, 4), (9, 4)]}
+
+
+@pytest.mark.parametrize("roof", ["HIP", "GABLE", "FLAT"])
+@pytest.mark.parametrize("garage", sorted(GARAGES))
+def test_a_garage_can_have_a_lower_roof(garage, roof):
+    plan = draw(GARAGES[garage], plan=draw(HOUSE, thickness=0.2), thickness=0.2)
+    apart = started(plan, roof, own=(11, 3))
+    assert len(apart.apart) == 1 and len(sheets_of(apart)) == 2
+    check(apart, 0.06, roof=roof)
+    sheet = next(s for s in all_sheets(apart) if s.group)
+    for change in (lambda p: -1.0, lambda p: 1.0, lambda p: (p[1] - 3) * 0.4):  # Or it crosses.
+        moved = with_heights(apart, sheet, {i: p[2] + change(p) for i, p in enumerate(sheet.points)})
+        layout = check(moved, 0.06, roof=roof)
+        assert len({w.height for w in layout.plan.walls}) == 1
+        house = next(s for s in sheets_of(moved) if not s.group)
+        assert house.height((3, 3)) == pytest.approx(
+            next(s for s in sheets_of(apart) if not s.group).height((3, 3)))
+    again = Plan.from_walls(moved.points, moved.walls, moved.curves, moved.tops, moved.folds,
+                            moved.apart)
+    assert [s.planes for s in sheets_of(again)] == [s.planes for s in sheets_of(moved)]
+    shared = with_own_roof(moved, (11, 3), False)
+    assert not shared.apart and len(sheets_of(shared)) == 1
+    check(shared, 0.06, roof=roof)
+
+
+def test_windows_and_collision_above_a_lower_roof():
+    plan = started(draw(GARAGES["small"], plan=draw(HOUSE, thickness=0.2), thickness=0.2), "FLAT",
+                   own=(11, 3))
+    house = next(s for s in all_sheets(plan) if not s.group)
+    plan = with_heights(plan, house, {i: 5.5 for i in range(len(house.points))})
+    window = replace(design(WINDOW, "COLONIAL"), width=0.8, height=0.8)
+    openings = [Opening(replace(window, bottom=z), (9, 3), (1, 0)) for z in (1.0, 2.4, 3.6)]
+    problems = [place(parts_of(plan)[0], [o])[0].problem for o in openings]
+    assert problems == ["", "It goes through the lower roof", ""]
+    sizes = []
+    for chosen in ([], [openings[2]]):  # Both sides of the wall get the hole.
+        layout, placed, parts = parts_of(plan, chosen)
+        sizes.append([sum(abs(vector(parts[name], i)[0]) for i, m in enumerate(parts[name].materials)
+                          if kind_of(m) == kind and abs(parts[name].normal(i)[0]) > 0.9)
+                      for name, kind in (("Roof", WALL), ("Ceiling", PLASTER))])
+    assert [a - b for a, b in zip(*sizes)] == pytest.approx([0.64, 0.64], abs=1e-3)
+    walls = build_collision(layout, BuildingParams(), placed)["Walls"]
+    assert max(v[2] for m in walls for v in m.vertices) == pytest.approx(5.5)
+
+
+def test_a_tower_in_the_middle_and_a_courtyard():
+    plan = draw([(0, 0), (12, 0), (12, 12), (0, 12)], thickness=0.2)
+    plan = draw([(4, 4), (8, 4), (8, 8), (4, 8)], plan=plan, thickness=0.2)
+    plan.add_wall((0, 4), (4, 4), 2.7, 0.2)
+    plan.add_wall((8, 8), (12, 8), 2.7, 0.2)
+    tower = started(plan, own=(6, 6))
+    sheet = next(s for s in all_sheets(tower) if s.group)
+    check(with_heights(tower, sheet, {i: p[2] + 2 for i, p in enumerate(sheet.points)}), 0.06)
+    styles = [BuildingParams(roof="NONE", ceiling=False) if (4, 8) in r.centre and len(r.centre) == 4
+              else BuildingParams() for r in Layout(plan).rooms]
+    yard = with_shape(plan, styles, [])
+    (sheet,) = sheets_of(yard)
+    assert sheet.height((2, 6)) > 3.5 and sheet.height((6, 6)) == pytest.approx(2.7)
+    layout = Layout(yard)
+    roof = build_parts(layout, styles[0], (), styles)["Roof"]
+    up = sum(vector(roof, i)[2] for i, m in enumerate(roof.materials) if m != WALL)
+    assert up == pytest.approx(12.2 ** 2 - 3.8 ** 2, abs=0.02)  # Open, except over its walls.
+
+
+# Flat ceilings
+
+
+@pytest.mark.parametrize("height", [2.0, 2.7, 3.2, 9.0])
+def test_a_flat_ceiling_under_a_shaped_roof(height):
+    plan = started(draw(HOUSE), "GABLE")
+    layout, _, parts = parts_of(plan, flat_ceiling=True, ceiling_height=height)
+    assert_closed(layout, parts)
+    top = max(p[2] for i, m in enumerate(parts["Ceiling"].materials) if kind_of(m) == CEILING
+              for p in parts["Ceiling"].points(i))
+    low = layout.plan.walls[0].height
+    assert top == pytest.approx(min(max(height, low), 2.7 + 3 * 0.57735), abs=0.01)
+    window = replace(design(WINDOW, "COLONIAL"), width=0.6, height=0.6)
+    if height == 3.2:
+        openings = [Opening(replace(window, bottom=z), (0, 3), (-1, 0)) for z in (1.0, 2.9, 3.4)]
+        assert [p.problem for p in place(layout, openings)] == ["", "It goes through the ceiling", ""]
+        check(plan, flat_ceiling=True, ceiling_height=height)
