@@ -12,10 +12,11 @@ from .dimensions import GAP, format_length, measure_lines
 from .drawn import (
     all_plans, find_building, keep_open, plan_object, read_plan, rebuild,
 )
+from .guides import face_length, face_span
 from .opening_mesh import Region
 from .opening_params import DOOR, WINDOW
 from .openings import Opening, Placed, free_length, pick, place, snap_centre
-from .overlay import draw_lines, is_imperial, lift, screen_right
+from .overlay import draw_guides, draw_lines, is_imperial, lift, screen_right
 from .plan import Layout
 from .viewport_tool import DRAG_PIXELS, NAVIGATION, ViewportTool, is_tool_running
 
@@ -83,6 +84,8 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
         self.history = []  # Building names with snapshots.
         self.message = ""
         self.spot = None
+        self.side = 0  # Of the wall, under the mouse.
+        self.guided = False
         self.changed = False
         if self.use == "COPY":
             self.kind = selected[objects.KIND_KEY]
@@ -167,19 +170,17 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
                 self.drop_preview()
                 self.hovered = (building.name, present[index].name)
                 return
-            if event.ctrl or self.use in {"MOVE", "REMOVE"}:
+            if self.use in {"MOVE", "REMOVE"}:
                 self.drop_preview()
                 return
 
         obj = self.current()[1]
         settings = objects.settings(obj) if self.moving else template(context, self.kind)
         params = settings.read()
-        ruler = context.scene.house_builder_wall
-        if event.shift:
-            grid = reach = 0.0
-        else:
-            grid, reach = ruler.grid, 0.12
-        centre = snap_centre(layout, params, wall, along, grid, reach)
+        grid = 0.0 if event.shift else context.scene.house_builder_wall.grid
+        self.guided = not (event.shift or event.ctrl)
+        self.side = side
+        centre = snap_centre(layout, params, wall, side, along, grid, 0.12 * self.guided)
         sides = [s for s in (0, 1) if not layout.is_inside((wall, s))]
         front = sides[0] if len(sides) == 1 else side  # Outer walls face outdoors.
         placed = Placed(params, wall, centre, 1 - front if self.flipped else front)
@@ -205,12 +206,12 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
         self.building, self.preview = building.name, obj.name
         self.show(building)
 
-    def click(self, event):
+    def click(self, _event):
         building, obj = self.current()
         if self.hovered:
             building = bpy.data.collections[self.hovered[0]]
             hovered = building.objects[self.hovered[1]]
-            if event.ctrl or self.use == "REMOVE":
+            if self.use == "REMOVE":
                 self.remember([building])
                 objects.delete(hovered)
                 rebuild(building)
@@ -328,8 +329,8 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
 
     def show_status(self, context):
         self.set_keys(context, (
-            ("MOUSE_LMB", "Place, or pick up to move"), ("EVENT_CTRL", "Click to remove"),
-            ("EVENT_F", "Turn around"), ("EVENT_SHIFT", "No snapping"),
+            ("MOUSE_LMB", "Place, or pick up to move"), ("EVENT_F", "Turn around"),
+            ("EVENT_CTRL", "Ignore guides"), ("EVENT_SHIFT", "No snapping"),
             ("EVENT_M", "Measurements"), ("EVENT_ESC", "Put back" if self.moving else "Finish"),
         ))
         noun = "Door" if self.kind == DOOR else "Window"
@@ -339,7 +340,7 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
             parts.append(self.message)
         elif self.hovered:
             parts.append("Click to remove it" if self.use == "REMOVE"
-                         else "Click to move it, Ctrl-click to remove it")
+                         else "Click to move it")
         elif self.use in titles and not self.moving:
             parts.append("Move the mouse over a door or window")
         elif self.current()[1] is None:
@@ -367,8 +368,17 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
         if placed is None:
             return
         self.draw_outline(source.matrix_world, layout, placed, color)
-        if not self.hovered:
-            self.draw_distances(context, source.matrix_world, layout, placed, color)
+        if self.hovered:
+            return
+        span = face_span(layout, placed.wall, self.side) if self.guided else None
+        if span:
+            inside = 0 if layout.is_inside((placed.wall, 0)) else 1
+            draw_guides(context, source.matrix_world, span, placed.point(layout.plan), 1 - inside)
+        on_guide = span and any(math.dist(p, placed.point(layout.plan)) < 1e-3
+                                for p, _ in span.marks())
+        ends = (face_length(layout, placed.wall, self.side) if on_guide
+                else free_length(layout, placed.wall))
+        self.draw_distances(context, source.matrix_world, layout, placed, color, ends)
 
     @staticmethod
     def draw_outline(matrix, layout, placed, color):
@@ -388,12 +398,12 @@ class HOUSE_OT_place_opening(ViewportTool, bpy.types.Operator):
         draw_lines(lines, color, 2, through=0.5)
 
     @staticmethod
-    def draw_distances(context, matrix, layout, placed, color):
+    def draw_distances(context, matrix, layout, placed, color, ends):
         """How much wall is left on both sides, on the floor."""
         size = context.scene.house_builder_wall.text_size
         a = layout.start((placed.wall, 0))
         d = layout.direction((placed.wall, 0))
-        low, high = free_length(layout, placed.wall)
+        low, high = ends
         u0, u1 = placed.extent(0, 0)
         side = 0 if layout.is_inside((placed.wall, 0)) else 1  # Other lengths are outdoors.
         offset = layout.plan.walls[placed.wall].thickness / 2 + GAP

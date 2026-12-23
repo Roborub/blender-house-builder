@@ -17,9 +17,9 @@ from .drawn import (
     read_plan,
     rebuild,
 )
-from .overlay import draw_lines, is_imperial, lift, screen_right
+from .overlay import draw_guides, draw_lines, is_imperial, lift, screen_right
 from .opening_objects import restore, snapshot
-from .plan import Plan, nearest_wall
+from .plan import Plan
 from .snapping import snap
 from .storeys import neighbours
 from .viewport_tool import (
@@ -29,7 +29,6 @@ from .viewport_tool import (
 GHOST = (0.45, 0.8, 1.0, 1.0)
 CLOSE = (0.4, 1.0, 0.45, 1.0)
 GUIDE = (0.8, 0.8, 0.8, 0.5)
-ERASE = (1.0, 0.3, 0.25, 1.0)
 
 
 class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
@@ -82,7 +81,6 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
         self.message = ""
         self.cursor = None
         self.target = None
-        self.erasing = None
         self.changed = False
         self.begin(context)
         self.aim(context, event)
@@ -160,31 +158,24 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
 
     def aim(self, context, event):
         """Update the point that a click would place."""
-        self.target = self.erasing = None
+        self.target = None
         self.cursor = self.on_floor(event, self.frame)
         if self.cursor is None:
             return
         beside = self.on_floor(event, self.frame, REACH_PIXELS)
         reach = math.dist(self.cursor, beside) if beside else 0.1
-        if event.ctrl and self.start is None:
-            self.erasing = nearest_wall(self.plan, self.cursor, reach)
-            return
         settings = self.settings(context)
         self.target = snap(
             self.plan if not event.shift else Plan(), self.cursor, self.start, reach,
             0.0 if event.shift else settings.grid,
             settings.snap_angles and not event.shift and self.mode == "WALL",
             self.below if not event.shift else Plan(),
+            guides=not (event.ctrl or event.shift),
         )
 
     def click(self, context, event):
         self.pressed = None
-        if self.erasing is not None:
-            self.remember()
-            self.plan.remove_wall(self.erasing)
-            self.apply(context)
-            self.erasing = None
-        elif self.target is None:
+        if self.target is None:
             return
         elif self.start is None:
             self.start_at(self.target.point)
@@ -340,7 +331,7 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
     def show_status(self, context):
         self.set_keys(context, (
             ("MOUSE_LMB", "Place"), ("EVENT_RETURN", "Type a length, then Enter"),
-            ("EVENT_CTRL", "Click a wall to remove it"), ("EVENT_SHIFT", "No snapping"),
+            ("EVENT_CTRL", "Ignore guides"), ("EVENT_SHIFT", "No snapping"),
             ("EVENT_R", "Room / wall"), ("EVENT_M", "Measurements"),
             ("EVENT_ESC", "Stop, then finish"),
         ))
@@ -352,8 +343,6 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
             imperial = is_imperial(context)
             sizes = [format_length(math.dist(*s), imperial) for s in segments[:2]]
             parts.append(" x ".join(sizes))
-        elif self.erasing is not None:
-            parts.append("Click to remove this wall")
         elif self.start is None:
             parts.append("Click to start")
         if self.message:
@@ -370,10 +359,6 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
         def at(p, z=0.01):
             return self.frame @ Vector((*p, z))
 
-        if self.erasing is not None and self.erasing < len(self.plan.walls):
-            wall = self.plan.walls[self.erasing]
-            box = box_lines(*self.plan.ends(wall), wall.thickness, wall.height)
-            draw_lines([at(p, z) for p, z in box], ERASE, 3, through=1)
         guides = [p for w in self.below.walls for p in self.below.ends(w)]
         draw_lines([at(p) for p in guides], GUIDE, 1.5, through=1)
         segments = self.segments()
@@ -392,5 +377,8 @@ class HOUSE_OT_draw_walls(ViewportTool, bpy.types.Operator):
             x, y = self.end_point() if segments else self.target.point
             cross = [(x - size, y), (x + size, y), (x, y - size), (x, y + size)]
             draw_lines([at(p) for p in cross], color, 2.5, through=1)
+            if self.target.span and not self.typed:
+                draw_guides(context, self.frame, self.target.span,
+                            self.target.guide or self.target.point)
             if self.target.guide and segments and not self.typed:
                 draw_lines([at((x, y)), at(self.target.guide)], CLOSE, 1, through=1)

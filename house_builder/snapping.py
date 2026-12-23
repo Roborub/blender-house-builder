@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from .guides import Span, nearest, wall_span
 from .plan import Plan, Point, crossing, lerp, nearest_wall, segment_position
 
 ANGLE_STEP = math.radians(45)
@@ -15,6 +16,7 @@ class Snap:
     point: Point
     kind: str = ""  # POINT, WALL, BELOW, or empty.
     guide: Point | None = None  # A point this one lines up with.
+    span: Span | None = None  # A wall whose halves, thirds and quarters matter here.
 
 
 def _round(value: float, step: float) -> float:
@@ -22,25 +24,29 @@ def _round(value: float, step: float) -> float:
 
 
 def snap(plan: Plan, cursor: Point, start: Point | None, reach: float, grid: float,
-         angles: bool, below: Plan = Plan()) -> Snap:
+         angles: bool, below: Plan = Plan(), guides: bool = True) -> Snap:
     """The best point near ``cursor``: a wall's end, a wall, or the grid.
 
     ``reach`` is how close to a wall counts as on it. With ``start`` and ``angles``,
     the new wall keeps to steps of 45 degrees. ``below`` has the walls of the storey below.
+    Without ``guides`` it doesn't line up with corners, nor with the halves, thirds and
+    quarters of walls.
     """
     others = [p for p in plan.points if p != start]
     if others:
-        nearest = min(others, key=lambda p: math.dist(p, cursor))
-        if math.dist(nearest, cursor) < reach:
-            return Snap(nearest, "POINT")
+        corner = min(others, key=lambda p: math.dist(p, cursor))
+        if math.dist(corner, cursor) < reach:
+            return Snap(corner, "POINT")
 
     if start is None or not angles or math.dist(start, cursor) < 1e-6:
-        found = _on_wall(plan, cursor, reach, grid)
+        found = _on_wall(plan, cursor, reach, grid, guides)
         if found is None and below.points:
             corner = min(below.points, key=lambda p: math.dist(p, cursor))
             found = corner if math.dist(corner, cursor) < reach else None
-            found = found or getattr(_on_wall(below, cursor, reach, grid), "point", None)
-            found = found and Snap(found, "BELOW")
+            if found:
+                return Snap(found, "BELOW")
+            found = _on_wall(below, cursor, reach, grid, guides)
+            found = found and replace(found, kind="BELOW")
         return found or Snap((_round(cursor[0], grid), _round(cursor[1], grid)))
 
     angle = math.atan2(cursor[1] - start[1], cursor[0] - start[0])
@@ -61,25 +67,46 @@ def snap(plan: Plan, cursor: Point, start: Point | None, reach: float, grid: flo
     if hits:
         return Snap(at(min(hits)[1]), "WALL")
     # Line up with another point, so a room closes square whatever its lengths are.
+    def ahead(p):
+        return (p[0] - start[0]) * d[0] + (p[1] - start[1]) * d[1]
+
     level = []
-    for p in [*others, *below.points]:
-        t = (p[0] - start[0]) * d[0] + (p[1] - start[1]) * d[1]
+    for p in [*others, *below.points] if guides else ():
+        t = ahead(p)
         if t > 0.01 and abs(t - along) < reach:
             level.append((abs(t - along), t, p))
+    if guides and not level:  # Or with a part of a wall that runs the same way.
+        for source in (plan, below):
+            for i, w in enumerate(source.walls):
+                span = wall_span(source, i)
+                low, high = sorted((ahead(span.a), ahead(span.b)))
+                if high - low < span.length * 0.999:
+                    continue
+                t = nearest(low, high, along, reach)
+                if t is not None and t > 0.01:
+                    p = min((p for p, _ in span.marks()), key=lambda p: abs(ahead(p) - t))
+                    level.append((abs(t - along), t, p, span))
+        if level:
+            _, t, p, span = min(level, key=lambda found: found[0])
+            return Snap(at(t), guide=p, span=span)
     if level:
         _, t, p = min(level)
         return Snap(at(t), guide=p)
     return Snap(at(_round(along, grid)))
 
 
-def _on_wall(plan: Plan, cursor: Point, reach: float, grid: float) -> Snap | None:
+def _on_wall(plan: Plan, cursor: Point, reach: float, grid: float,
+             guides: bool) -> Snap | None:
     best = nearest_wall(plan, cursor, reach)
     if best is None:
         return None
     a, b = plan.ends(plan.walls[best])
     length = math.dist(a, b)
-    along = _round(segment_position(cursor, a, b)[0], grid)
-    return Snap(lerp(a, b, min(max(along / length, 0.0), 1.0)), "WALL")
+    along = segment_position(cursor, a, b)[0]
+    guide = nearest(0.0, length, along, reach) if guides else None
+    along = _round(along, grid) if guide is None else guide
+    return Snap(lerp(a, b, min(max(along / length, 0.0), 1.0)), "WALL",
+                span=wall_span(plan, best) if guides else None)
 
 
 def snap_outline(plan: Plan, anchor: Point, outline: list[Point], reach: float,

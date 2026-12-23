@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 
+from .guides import nearest
 from .openings import Opening
 from .plan import Plan, Point, Wall, crossing, lerp, nearest_wall, segment_position
 
@@ -240,8 +241,9 @@ def snap_split(plan: Plan, index: int, along: float, reach: float, grid: float) 
     space = max(wall.thickness, 0.05)
     if length < 2 * space:
         return None
-    if abs(along - length / 2) < reach:
-        along = length / 2
+    guide = nearest(0.0, length, along, reach)
+    if guide is not None:
+        along = guide
     elif grid > 0:
         along = round(along / grid) * grid
     along = min(max(along, space), length - space)

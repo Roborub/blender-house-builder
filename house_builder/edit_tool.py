@@ -15,7 +15,8 @@ from .drawn import (
     all_plans, clear_away, find_building, keep_open, plan_object, read_plan, rebuild,
 )
 from .openings import place
-from .overlay import draw_lines, is_imperial
+from .guides import wall_span
+from .overlay import draw_guides, draw_lines, is_imperial
 from .plan import Layout, Plan, segment_position
 from .viewport_tool import (
     DIGITS, DRAG_PIXELS, NAVIGATION, REACH_PIXELS, ViewportTool, box_lines, is_tool_running,
@@ -72,6 +73,7 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
         self.last = None  # The one to select in the end.
         self.plan = Plan()  # Without the change that is going on.
         self.wall = self.corner = self.spot = None
+        self.guided = False
         self.held = None  # What is being moved.
         self.pressed = None
         self.typed = ""
@@ -167,7 +169,9 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
         self.grab = (along, z)
         if self.mode == "SPLIT":
             settings = context.scene.house_builder_wall
-            grid, reach = (0.0, 0.0) if event.shift else (settings.grid, 0.12)
+            grid = 0.0 if event.shift else settings.grid
+            self.guided = not (event.shift or event.ctrl)
+            reach = 0.12 * self.guided
             self.spot = snap_split(self.plan, self.wall, along, reach, grid)
             if self.spot is None:
                 self.message = "This wall is too short for a corner"
@@ -448,6 +452,8 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
                      ("EVENT_CTRL", "Only this piece")]
         if self.held and self.mode == "ROUND":
             keys.append(("EVENT_RETURN", "Type a radius, then Enter"))
+        if self.mode == "SPLIT":
+            keys.append(("EVENT_CTRL", "Ignore guides"))
         if self.mode in {"MOVE", "CORNER", "SPLIT", "ROUND"}:
             keys.append(("EVENT_SHIFT", "No snapping"))
         keys += [("EVENT_M", "Measurements"),
@@ -497,6 +503,8 @@ class HOUSE_OT_edit_walls(ViewportTool, bpy.types.Operator):
                 size, color = (settings.wall_height, settings.wall_thickness), GOOD
             if self.mode == "SPLIT":
                 if self.spot:
+                    if self.guided:
+                        draw_guides(context, matrix, wall_span(self.plan, self.wall), self.spot)
                     self.draw_corner(draw, self.spot, self.plan.walls[self.wall], color)
             else:
                 for index in walls:
