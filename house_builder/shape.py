@@ -390,8 +390,8 @@ def _sheet(plan: Plan, rings, group: int, folds: dict[int, Fold], fronts=()) -> 
                     return len(points) - 1
         return None
 
-    for i, z in tops.items():
-        insert(plan.points[i], z)
+    # Where an inside wall meets a straight outside wall, nothing holds the roof down. Only the
+    # corners and the ends of cuts have heights of their own.
     lines = {}
     for k, fold in folds.items():
         ends = _line(rings, fold)

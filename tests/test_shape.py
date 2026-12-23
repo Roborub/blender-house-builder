@@ -365,6 +365,21 @@ def test_two_front_gables_as_in_the_photo(roof):
     assert not place(layout, [Opening(window, (7.6, 0), (0, -1))])[0].problem
 
 
+def test_inside_walls_do_not_hold_the_roof_down():
+    plan = draw(WIDE, thickness=0.2)
+    for x in (5, 7):
+        plan.add_wall((x, 0), (x, 9), 2.7, 0.12)
+    plan = started(plan)
+    plan = with_cut(flattened(plan, all_sheets(plan)[0]), (6, 0), (6, 9))
+    plan = lifted(plan, lambda x, y: x == 6, 6.0)
+    (sheet,) = sheets_of(plan)
+    # From corner to corner, not only between the inside walls.
+    assert sheet.height((3, 4)) == pytest.approx(4.35) == sheet.height((9, 4))
+    check(plan)
+    (sheet,) = sheets_of(without_cut(plan, 0))
+    assert sheet.height((6, 4)) == pytest.approx(2.7)
+
+
 def test_metal_strips_below_front_gables():
     house = fronted(started(draw(WIDE, thickness=0.2), "GABLE"), (6, 5, 40))
     layout = Layout(house)
