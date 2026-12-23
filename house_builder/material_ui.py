@@ -102,13 +102,15 @@ def names_for(kind: str, s, upstairs: bool = False) -> tuple[str, ...]:
         return "deck_material", *base, "trim_material", *roof, *posts
     if kind == "FIREPLACE":
         return "material", *(("chimney_material",) if s.chimney != "NONE" else ())
+    if kind == "DORMER":
+        return "window_material", "glass_material"
     return ("material",)
 
 
 TEMPLATES = (  # What the tools place next, and where a scene has its settings.
     (DOOR, "Doors", "door"), (WINDOW, "Windows", "window"), ("STAIRS", "Stairs", "stairs"),
     ("PORCH", "Porches", "porch"), ("STEPS", "Steps", "steps"), ("VENT", "Roof Vents", "vent"),
-    ("FIREPLACE", "Fireplaces", "fireplace"),
+    ("DORMER", "Dormers", "dormer"), ("FIREPLACE", "Fireplaces", "fireplace"),
 )
 
 

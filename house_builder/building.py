@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 
 from .building_params import BuildingParams
 from .attic import cut_face, cuts, planes, vault, without
+from .dormers import add_dormer, settle
 from .eaves import RoofEdge, add_eaves, add_gable_vents, add_gutters, add_ridge_vents
 from .exterior_params import ExteriorParams, StepParams
 from .foundation import (
@@ -19,7 +20,7 @@ from .foundation import (
 from .materials import (
     CEILING, FLOOR, FOUNDATION, PILLAR, PLASTER, ROOF, TRIM, WALL, choice, choices, in_room,
 )
-from .meshdata import MeshData
+from .meshdata import MeshData, dot, face_normal
 from .openings import Gable, Placed, columns, holes_on, reveal, wall_side
 from .plan import Layout, Loop, Plan, area, contains, segment_position
 from .polygons import (
@@ -32,7 +33,7 @@ from .supports import add_supports, collision as support_collision
 
 GABLE = 90.0  # The slope of an upright end.
 PARTS = ("Walls", "Floor", "Ceiling", "Roof", "Trim", "Supports", "Foundation", "Steps", "Siding",
-         "Eaves")
+         "Eaves", "Dormers")
 PLAIN = ExteriorParams(foundation="NONE")
 MIN_COLLISION_THICKNESS = 0.1
 
@@ -65,12 +66,13 @@ def outlines(layout: Layout, styles, switch: str | None = None) -> list:
 
 def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (),
                 rooms: list[BuildingParams] | None = None, around: Around = Around(),
-                exterior: ExteriorParams = PLAIN, problems: list | None = None
-                ) -> dict[str, MeshData]:
+                exterior: ExteriorParams = PLAIN, problems: list | None = None,
+                dormers=()) -> dict[str, MeshData]:
     """One mesh per part. Parts with nothing in them are left out.
 
     ``rooms`` has the settings of each of the layout's rooms, if they differ. ``exterior``
     is for the whole building. ``problems`` collects the roofs whose slopes don't meet.
+    ``dormers`` are told where on the roof they end up.
     """
     parts = {name: MeshData() for name in PARTS}
     styles = rooms or [params] * len(layout.rooms)
@@ -97,8 +99,14 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
             plan = layout.source.copy()
             plan.curve_steps = max(2, plan.curve_steps // 2)
             roofs = Layout(plan)
+        if dormers:  # They depend on the slopes, and the slopes get holes for them.
+            settle(dormers, roof_edges(roofs, styles, around.above), vaulted_rooms(layout, styles))
+        standing = [d for d in dormers if not d.problem]
         _roofs(parts["Roof"], roofs, styles, _building_heights(roofs), around.above, edges, outer,
-               tall)
+               tall, [d.roof_hole for d in standing])
+        for dormer in standing:
+            style = styles[max(0, dormer.room)]
+            add_dormer(parts, dormer, exterior, choice(CEILING, style.ceiling_material))
     slopes = planes(edges) if any(s.vaulted for s in styles) else []
     add_siding(parts["Siding"], layout, base, placed, exterior)
     add_corner_boards(parts["Siding"], layout, base, exterior)
@@ -132,7 +140,7 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
             vault(parts["Ceiling"], simplify(loop.points), height,
                   slopes, in_room(choice(CEILING, style.ceiling_material), room),
                   in_room(choice(PLASTER, style.wall_material), room), tall,
-                  around.ceiling_holes)
+                  [*around.ceiling_holes, *(d.ceiling_hole for d in dormers if d.room == room)])
             if slopes:
                 continue  # No crown, because the walls go on.
         elif style.ceiling and loop in upper.rooms and not _is_nested(upper, loop):
@@ -162,7 +170,7 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
         add_gable_siding(parts["Eaves"], edge, exterior, tall)
         add_gable_vents(parts["Eaves"], edge, exterior, tall)
     outdoors = {**choices(exterior), WALL: outer}
-    for name in ("Floor", "Roof", "Foundation", "Siding", "Eaves"):
+    for name in ("Floor", "Roof", "Foundation", "Siding", "Eaves", "Dormers"):
         parts[name].paint(outdoors)
     return {name: mesh for name, mesh in parts.items() if mesh.faces}
 
@@ -723,7 +731,7 @@ def _unrolled(mesh: MeshData, layout: Layout):
 
 
 def _roofs(mesh: MeshData, layout: Layout, styles, heights, above, edges=None, outer=WALL,
-           tall=()):
+           tall=(), openings=()):
     """One roof over all connected rooms whose roofs have the same settings.
 
     There is none where the storey ``above`` stands. Next to it, the roof leans on it.
@@ -768,7 +776,7 @@ def _roofs(mesh: MeshData, layout: Layout, styles, heights, above, edges=None, o
                     wall.append(half_wall(p, q))
                     over.append(key[2] if beside[0] is None else 0.0)
             made = add_roof(mesh, points, wall, over, upright, key[4], style, bool(shape.holes),
-                            outer, angles=angles, tall=tall)
+                            outer, angles=angles, tall=tall, openings=openings)
             if edges is not None:
                 edges.append(made)
 
@@ -836,10 +844,12 @@ def _roof_shape(points, wall, over, upright, params: BuildingParams, angles, cho
 
 
 def add_roof(mesh: MeshData, points, wall, over, upright, z: float, params: BuildingParams,
-             holed: bool = False, gable: str = WALL, hidden=(), angles=None, tall=()) -> RoofEdge:
+             holed: bool = False, gable: str = WALL, hidden=(), angles=None, tall=(),
+             openings=()) -> RoofEdge:
     """A closed roof, except above the rooms, where the ceiling hides it.
 
-    The edges in ``hidden`` are inside something else and get no rim.
+    The edges in ``hidden`` are inside something else and get no rim. ``openings`` are left out
+    of the slopes.
     """
     outline, edge, numbers, ends, rakes, pitches, slopes = roof_shape(
         points, wall, over, upright, params, holed, angles)
@@ -875,11 +885,30 @@ def add_roof(mesh: MeshData, points, wall, over, upright, z: float, params: Buil
         if i in ends:
             cut_face(mesh, points, outward, gable, tall)
         else:
-            mesh.face(points, outward, material)
+            _slope(mesh, points, material, openings)
         if i in rakes:
             _rake(mesh, points, outward, rakes[i], params.roof_thickness, material)
     return RoofEdge(outline, edge, free, ends, z, top, slopes, slope, material, rakes, pitches,
                     failed)
+
+
+def _slope(mesh: MeshData, points, material: str, openings) -> None:
+    outline = [p[:2] for p in points]
+    inside = [o for o in openings if contains(outline, [sum(c) / len(o) for c in zip(*o)])]
+    if not inside:
+        mesh.face(points, UP, material)
+        return
+    n = face_normal(points)
+    level, island = dot(n, points[0]), mesh.new_island()
+    for piece in without(outline, inside):
+        mesh.face([(x, y, (level - n[0] * x - n[1] * y) / n[2]) for x, y in piece], UP, material,
+                  island)
+
+
+def vaulted_rooms(layout: Layout, styles) -> dict[int, list]:
+    """The outlines of the rooms that follow the roof, by their number."""
+    return {i: simplify(r.points) for i, (r, s) in enumerate(zip(layout.rooms, styles))
+            if s.vaulted and s.ceiling}
 
 
 def _rake(mesh: MeshData, gable, outward, reach: float, thickness: float, material: str):

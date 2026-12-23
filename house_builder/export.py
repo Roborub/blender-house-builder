@@ -8,6 +8,7 @@ from pathlib import Path
 
 import bpy
 
+from . import exterior_objects
 from .drawn import PART_KEY, plan_object
 from .meshes import remove, with_role
 from .room_split import ROOM_KEY, split_rooms
@@ -52,6 +53,8 @@ def export_building(collection, directory, engine: str = "UNITY",
     suffix = "glb" if engine == "GLTF" else "fbx"
     path = directory / f"{bpy.path.clean_name(collection.name)}.{suffix}"
     leaves = every("LEAF")
+    dormers = [o for s in stack for o in exterior_objects.objects_of(s, "DORMER")
+               if o.data.polygons]
     others = [o for role in ("STAIRS", "OPENING", "EXTERIOR") for o in every(role)
               if o.data.polygons]  # A vent without a roof has none.
     source = plan_object(collection)
@@ -70,7 +73,7 @@ def export_building(collection, directory, engine: str = "UNITY",
             with _ready_to_export([*objects, *hulls], source, names, {}):
                 _write(path, engine)
             return path
-        with _unity_groups(stack, split, every("OPENING"), leaves, hulls) as (groups, extra):
+        with _unity_groups(stack, split, every("OPENING") + dormers, leaves, hulls) as (groups, extra):
             with _ready_to_export([*objects, *extra], source, names, groups):
                 _write(path, engine)
     return path

@@ -9,10 +9,10 @@ from .materials import CEILING, FLOOR, METAL, PLASTER, ROOF, TRIM, WALL, kind_of
 from .meshdata import MeshData
 
 OBJECTS = (
-    "Walls", "ExteriorWalls", "Floor", "Ceiling", "Roof", "RoofTrim", "Gables", "Trim",
+    "Walls", "ExteriorWalls", "Floor", "Ceiling", "Roof", "RoofTrim", "Gables", "Dormers", "Trim",
     "ExteriorTrim", "Supports", "Foundation", "Steps", "Siding", "Gutters", "Railings",
 )
-ON_ROOF = ("Ceiling", "Roof", "RoofTrim", "Gables", "Gutters")  # Hides the rooms from above.
+ON_ROOF = ("Ceiling", "Roof", "RoofTrim", "Gables", "Dormers", "Gutters")  # Hides the rooms.
 
 # Where the faces of a part go, by their kind of material. The others stay.
 _MOVES = {
@@ -20,6 +20,7 @@ _MOVES = {
     "Floor": {TRIM: "ExteriorTrim", FLOOR: "Floor"},
     "Ceiling": {CEILING: "Ceiling", PLASTER: "Walls"},
     "Roof": {TRIM: "RoofTrim", WALL: "Gables", ROOF: "Roof"},
+    "Dormers": {TRIM: "RoofTrim", ROOF: "Roof", WALL: "Dormers"},
     "Supports": {WALL: "ExteriorWalls"},
     "Foundation": {TRIM: "ExteriorTrim"},
     "Siding": {TRIM: "ExteriorTrim"},

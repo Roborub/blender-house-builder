@@ -1,4 +1,4 @@
-"""The tool for porches, steps, roof vents and fireplaces.
+"""The tool for porches, steps, fireplaces, dormers and roof vents.
 
 It shows what a click would add, move or remove.
 """
@@ -12,10 +12,12 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from . import exterior_objects as objects
+from .building import PLAIN
 from .drawn import (
     PART_KEY, all_plans, find_building, keep_open, layout_of, plan_object, read_plan, rebuild,
-    site_of,
+    site_of, slopes_above,
 )
+from .dormers import Dormer, dormer_meshes, hit_slope, settle, snap_dormer, windows_mesh
 from .exterior_params import PorchParams
 from .fixtures import chimney_boxes, fireplace_boxes, vent_mesh
 from .foundation import steps_mesh
@@ -24,14 +26,16 @@ from .meshes import with_role
 from .opening_objects import objects_of as openings_of
 from .opening_objects import read as read_opening
 from .openings import place
-from .overlay import draw_guides, draw_lines
+from .overlay import ALIGNED, draw_guides, draw_lines
 from .plan import segment_position
 from .porch import decks, entry_of, moved_edge, nearest_edge
 from .snapping import snap
 from .solids import prism
 from .stair_objects import place_of, turned
-from .storeys import ground, number
-from .viewport_tool import DRAG_PIXELS, NAVIGATION, REACH_PIXELS, ViewportTool, is_tool_running
+from .storeys import ground, level_of, number, storeys
+from .viewport_tool import (
+    DRAG_PIXELS, LEAST_PULL, NAVIGATION, PULL_PIXELS, REACH_PIXELS, ViewportTool, is_tool_running,
+)
 
 GOOD = (0.45, 0.8, 1.0, 1.0)
 PICKED = (1.0, 0.85, 0.3, 1.0)
@@ -47,6 +51,8 @@ TOOLS = (
      "Click the edge of a porch or an outside wall to add steps down to the ground"),
     ("FIREPLACE", "Fireplace", "OUTLINER_OB_LIGHT",
      "Click the inside of a wall to add a fireplace with a chimney"),
+    ("DORMER", "Dormer", "HOME",
+     "Click the roof to add a dormer with windows. It lines up with the windows below"),
     ("VENT", "Roof Vent", "MOD_FLUIDSIM", "Click the roof to add a vent"),
 )
 USES = (("NEW", "New", "Add"), ("MOVE", "Move", "Move"), ("REMOVE", "Remove", "Remove"))
@@ -64,9 +70,9 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
     def description(cls, _context, properties):
         return {
             "NEW": next(t[3] for t in TOOLS if t[0] == properties.kind),
-            "MOVE": "Drag steps, vents and fireplaces to move them, or the edge of a porch to "
+            "MOVE": "Drag steps, vents, dormers and fireplaces to move them, or the edge of a porch to "
                     "make it larger or smaller",
-            "REMOVE": "Click a porch, steps, a vent or a fireplace to remove it",
+            "REMOVE": "Click a porch, steps, a vent, a dormer or a fireplace to remove it",
         }[properties.use]
 
     def invoke(self, context, event):
@@ -101,6 +107,7 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
         self.start = None  # The first corner of a new porch.
         self.cursor = None
         self.spot = None  # Where it would go: point and angle, and height for vents.
+        self.lines = ()  # What a dormer lines up with.
         self.span = self.mark = None  # A wall with guides, and the point on it.
         self.hovered = None  # The object under the mouse.
         self.edge = None  # The number of the porch edge under the mouse.
@@ -112,8 +119,9 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
         plans = [o for o in all_plans() if o.visible_get()] if inside else []
         keep_open([find_building(o).name for o in plans])
         for source in plans:
-            for vent in objects.objects_of(find_building(source), "VENT"):
-                vent.hide_viewport = self.use == "NEW"
+            for kind in objects.ON_ROOF:
+                for obj in objects.objects_of(find_building(source), kind):
+                    obj.hide_viewport = self.use == "NEW"
 
     # Events
 
@@ -167,7 +175,7 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
     # Aiming
 
     def aim(self, context, event):
-        self.span = None
+        self.span, self.lines = None, ()
         if self.held:
             self.drag(context, event)
             return
@@ -294,6 +302,50 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
     def aim_vent(self, _context, event):
         self.aim_at_roof(event, None)
 
+    def aim_dormer(self, context, event):
+        self.aim_at_slope(context, event, context.scene.house_builder_dormer.read())
+
+    def aim_at_slope(self, context, event, params, moved=None):
+        """The slope under the mouse, also where a dormer is in front of it."""
+        best = None
+        for source in all_plans():
+            building = find_building(source)
+            if moved and building != find_building(moved) or not source.visible_get():
+                continue
+            if not plan_object(ground(building)).house_builder.show_roof:
+                self.message = "Turn on Show Roof first"
+                continue
+            edges, rooms = slopes_above(building)
+            found = hit_slope(edges, *self.ray(event, source.matrix_world))
+            if found and (best is None or found[0] < best[0]):
+                best = (*found, building, edges, rooms, self.ray(event, source.matrix_world,
+                                                                 PULL_PIXELS))
+        self.spot = None
+        if best is None:
+            self.message = self.message or "Point at a slope of the roof"
+            return
+        self.message = ""
+        far, slope, point, building, edges, rooms, beside = best
+        self.building = building.name
+        dormers = objects.dormers_of(building)
+        if moved:
+            del dormers[objects.objects_of(building, "DORMER").index(moved)]
+        settle(dormers, edges, rooms)
+        there = [o + r * far for o, r in zip(*beside)]
+        reach = 0.0 if event.shift or event.ctrl else max(LEAST_PULL, math.dist(point, there))
+        grid = 0.0 if event.shift else context.scene.house_builder_wall.grid
+        spot = snap_dormer(params.width, point[:2], slope, dormers, _fronts(building), grid, reach)
+        self.dormer = Dormer(params, spot.point)
+        settle([*dormers, self.dormer], edges, rooms)
+        self.message = self.dormer.problem
+        self.spot = (spot.point, objects.turn_to(self.dormer.uphill), self.dormer.z)
+        self.lines = spot.lines
+        if reach:
+            self.span = spot.span
+            a, b = spot.span.a, spot.span.b
+            along = segment_position(spot.point, a, b)[0] / max(spot.span.length, 1e-6)
+            self.mark = tuple(p + (q - p) * along for p, q in zip(a, b))
+
     def aim_at_roof(self, event, only):
         """The roof under the mouse, of any storey or ``only`` one."""
         best = None
@@ -364,6 +416,8 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
                 self.remove(building, obj)
             else:
                 self.held = objects.snapshot(building)
+                if obj[objects.KIND_KEY] == "DORMER":
+                    keep_open([])  # It moves over the roof.
                 self.pressed = (event.mouse_x, event.mouse_y)
                 source = plan_object(building)
                 self.grab = self.on_floor(event, source.matrix_world)
@@ -442,6 +496,8 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
                 self.message = "It stays on its own floor"
         elif kind == "VENT":
             self.aim_at_roof(event, building)
+        elif kind == "DORMER":
+            self.aim_at_slope(context, event, objects.read(obj), obj)
         else:
             self.drag_edge(context, event, source)
 
@@ -490,6 +546,8 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
         self.rebuild(building)
 
     def put_back(self):
+        if self.held:
+            self.open_up()
         self.held = self.start = self.pressed = self.outline = self.spot = self.span = None
         self.message = ""
 
@@ -500,6 +558,7 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
             rebuild(building)
         except ValueError as error:
             self.message = str(error)
+        self.open_up()  # What was rebuilt may be hidden.
 
     def remember(self, building):
         self.history.append((building.name, objects.snapshot(building)))
@@ -541,10 +600,10 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
         if self.use == "NEW":
             hint = {"PORCH": "Click the opposite corner" if self.start else "Click the first corner",
                     "STEPS": "Click where the steps go", "FIREPLACE": "Click a wall",
-                    "VENT": "Click the roof"}[self.kind]
+                    "VENT": "Click the roof", "DORMER": "Click the roof"}[self.kind]
         else:
             label = "Move" if self.use == "MOVE" else "Remove"
-            hint = ("Drag steps, vents, fireplaces or the edge of a porch" if self.use == "MOVE"
+            hint = ("Drag steps, vents, dormers, fireplaces or the edge of a porch" if self.use == "MOVE"
                     else "Click what should go")
         stop = "Put back" if self.held or self.start else "Finish"
         self.set_keys(context, [("MOUSE_LMB", "Drop" if self.held else hint),
@@ -566,6 +625,7 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
             matrix = plan_object(building).matrix_world
             if self.span:
                 draw_guides(bpy.context, matrix, self.span, self.mark)
+            draw_lines([matrix @ Vector(p) for pair in self.lines for p in pair], ALIGNED, 2.5, 0.6)
             if self.held:
                 obj = self.object_of(self.hovered)
                 kind, settings = obj[objects.KIND_KEY], objects.group_of(obj, obj[objects.KIND_KEY])
@@ -613,6 +673,8 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
             data = [steps_mesh(params, -site_of(building).ground)]
         elif kind == "VENT":
             data = [vent_mesh(params, self.spot[3])]
+        elif kind == "DORMER":
+            data = [dormer_meshes(self.dormer, PLAIN)[0], windows_mesh(self.dormer)]
         else:
             high = max((w.height for w in read_plan(plan_object(building)).walls), default=2.7)
             boxes = fireplace_boxes(params, high)
@@ -620,7 +682,7 @@ class HOUSE_OT_exterior(ViewportTool, bpy.types.Operator):
                 boxes += chimney_boxes(params, self.thickness, high, 0.0, high + 2.0,
                                        params.chimney == "OUTSIDE" and self.outside)
             data = [prism(*box) for box in boxes]
-        z = self.spot[2] if kind == "VENT" else 0.0
+        z = self.spot[2] if kind in objects.ON_ROOF else 0.0
         lines = []
         for mesh in data:
             for i in range(len(mesh.faces)):
@@ -645,6 +707,20 @@ def _box(matrix, outline, low, high, color):
     _loop(matrix, outline, low, color)
     _loop(matrix, outline, high, color)
     draw_lines([matrix @ Vector((*p, z)) for p in outline for z in (low, high)], color, 2, 0.6)
+
+
+def _fronts(building):
+    """The doors and windows of all storeys, for dormers to line up with."""
+    result = []
+    level = level_of(building)
+    for storey in storeys(ground(building)):
+        layout = layout_of(storey)
+        lift = level_of(storey) - level
+        for p in place(layout, [read_opening(o) for o in openings_of(storey)]):
+            if p and not p.problem:
+                result.append((p.point(layout.plan), p.front(layout), p.params.width,
+                               p.z0 + lift, p.z1 + lift))
+    return result
 
 
 def _doors(building):
