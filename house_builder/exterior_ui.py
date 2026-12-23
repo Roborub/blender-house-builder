@@ -122,6 +122,11 @@ def draw_porch(layout, s, upstairs: bool) -> None:
     if s.roof == "NONE":
         _column(layout, s, "roof")
         return
+    if s.id_data.get(objects.COVERED_KEY):  # Its own settings do nothing now.
+        _column(layout, s, "roof")
+        layout.label(text="A roof section covers it", icon="INFO")
+        _column(layout, s, "posts", "post_size", "post_spacing")
+        return
     sloped = ("roof_pitch",) if s.roof in {"SHED", "HIP", "GABLE"} else ()
     size = () if s.roof == "SECTION" else ("roof_height", *sloped, "roof_overhang")
     _column(layout, s, "roof", *size)

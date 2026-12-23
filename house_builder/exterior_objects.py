@@ -41,6 +41,7 @@ PROBLEM_KEY = "house_builder_problem"
 COUNT_KEY = "house_builder_fixtures"
 PARAMS = {"PORCH": PorchParams, "STEPS": StepParams, "VENT": VentParams,
           "FIREPLACE": FireplaceParams, "DORMER": DormerParams}
+COVERED_KEY = "house_builder_covered"  # Whether a roof section is over a porch.
 LABELS = {"PORCH": "Porch", "STEPS": "Entry", "VENT": "Vent", "FIREPLACE": "Fireplace",
           "DORMER": "Dormer"}
 ON_ROOF = ("VENT", "DORMER")

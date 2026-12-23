@@ -8,6 +8,7 @@ from dataclasses import replace
 import bpy
 from mathutils import Vector
 
+from . import exterior_objects as fixtures
 from . import section_records
 from .building import building_heights
 from .dimensions import format_length
@@ -130,7 +131,7 @@ class SectionMode:
 
     def snapped(self, event, building, level, start=None, leave=None):
         """The place under the mouse: at a corner, on a wall, in line with others or on the grid.
-        The storey above and other sections count as well, but not section ``leave``."""
+        The storey above, porches and other sections count as well, but not section ``leave``."""
         frame = plan_object(building).matrix_world
         cursor = self.on_floor(event, frame, z=level)
         if cursor is None:
@@ -144,7 +145,8 @@ class SectionMode:
         frame = plan_object(building).matrix_world
         plan = Plan(list(self.plan.points), list(self.plan.walls))
         outlines = [s.points for i, s in enumerate(self.plan.sections) if i != leave]
-        for outline in [*outlines, *outlines_above(building)]:
+        porches = [fixtures.outline_of(o) for o in fixtures.objects_of(building, "PORCH")]
+        for outline in [*outlines, *outlines_above(building), *porches]:
             first = len(plan.points)
             plan.points += [tuple(p) for p in outline]
             count = len(outline)

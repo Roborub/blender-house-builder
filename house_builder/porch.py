@@ -17,9 +17,10 @@ from .exterior_params import ExteriorParams, PorchParams
 from .foundation import add_base, add_piers, pier_places, union
 from .materials import DECK, FLOOR, FOUNDATION, PILLAR, TRIM, WALL, choices
 from .meshdata import MeshData
-from .plan import Point, contains, segment_position
+from .plan import Point, area, contains, segment_position
 from .polygons import convex_pieces, gable_edges, is_simple, simplify
 from .regions import Shape, combine, spread
+from .sections import overlap
 from .siding import add_gable_siding
 from .solids import DOWN, UP, block, frustum, pillar, prism, rectangle, slab, square
 from .stair_params import StairParams
@@ -33,6 +34,7 @@ NEWEL = 0.09  # Posts of a railing without a roof.
 NEWEL_SPACING = 1.8
 RAIL_INSET = 0.03  # From the edge of the floor to the posts.
 BEAM = 0.2
+OWN_ROOFS = {"SHED", "HIP", "GABLE", "FLAT"}
 SMALLEST = 0.05  # Square metres. Slivers beside a wall are left out.
 FAR = 4.0  # The most that a gable reaches into the roof of the house.
 
@@ -196,11 +198,12 @@ def moved_edge(outline, i: int, by: float):
 # Mesh
 
 
-def porch_parts(outline: list[Point], params: PorchParams, site: Site) -> dict[str, MeshData]:
+def porch_parts(outline: list[Point], chosen: PorchParams, site: Site) -> dict[str, MeshData]:
     """Meshes under the names that build_parts uses, and "Deck" for the floor."""
     parts = {name: MeshData()
              for name in ("Deck", "Foundation", "Supports", "Railings", "Roof")}
     for deck in decks(outline, site):
+        params = under_section(deck, chosen, site)
         _floor(parts, deck, params, site)
         if site.below is not None:
             for shape, reach, outside, walls, style in _hanging(deck, params, site):
@@ -221,7 +224,7 @@ def porch_parts(outline: list[Point], params: PorchParams, site: Site) -> dict[s
                 _roof(parts["Roof"], deck, params, site, height)
     if site.spaces:
         parts["Roof"] = carve(parts["Roof"], site.spaces)
-    looks = choices(params)
+    looks = choices(chosen)
     looks[FLOOR] = looks[TRIM]  # Handrails.
     for mesh in parts.values():
         mesh.paint({**looks, WALL: site.outer})
@@ -434,12 +437,28 @@ def add_fence(mesh: MeshData, p: Point, q: Point, kind: str, height: float) -> N
 # Roof
 
 
+def _sections_over(deck: Deck, site: Site) -> list[float]:
+    """The heights of the roof sections that cover most of a porch."""
+    size = area(deck.points)
+    return [level for outline, level in site.sections
+            if overlap(outline, deck.points) > 0.5 * size]
+
+
+def under_section(deck: Deck, params: PorchParams, site: Site) -> PorchParams:
+    """A roof section takes the place of the porch's own roof, so that there is only one."""
+    if params.roof in OWN_ROOFS and _sections_over(deck, site):
+        return replace(params, roof="SECTION")
+    return params
+
+
+def is_under_section(outline, params: PorchParams, site: Site) -> bool:
+    return any(under_section(deck, params, site) != params for deck in decks(outline, site))
+
+
 def _roof_height(params: PorchParams, site: Site, deck: Deck) -> float:
     """Where the underside of the roof is."""
     if params.roof == "SECTION":
-        middle = tuple(sum(p[k] for p in deck.points) / len(deck.points) for k in (0, 1))
-        return min((level for outline, level in site.sections if contains(outline, middle)),
-                   default=params.roof_height)
+        return min(_sections_over(deck, site), default=params.roof_height)
     if params.roof == "GABLE" and not site.above and site.roof.roof in {"HIP", "GABLE"}:
         return site.ceiling + 0.01  # Level with the main roof, so that they grow together.
     return params.roof_height
@@ -570,9 +589,10 @@ def _behind(p, q, distance=0.3) -> Point:
             (p[1] + q[1]) / 2 - (q[0] - p[0]) / length * distance)
 
 
-def porch_collision(outline, params: PorchParams, site: Site) -> list[MeshData]:
+def porch_collision(outline, chosen: PorchParams, site: Site) -> list[MeshData]:
     result = []
     for deck in decks(outline, site):
+        params = under_section(deck, chosen, site)
         low = site.ground if site.below is None and params.base == "SOLID" else site.base
         low = min(low, -0.1)
         result += [prism(piece, low, 0.0) for piece in convex_pieces(deck.points)]
