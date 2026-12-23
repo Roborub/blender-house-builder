@@ -1,20 +1,26 @@
 """Roof sections: roofs over outlines that are drawn apart from the rooms."""
 
 import math
+from dataclasses import replace
 
 import pytest
 from test_exterior import assert_clean
 from test_shape import draw, vector
 
-from house_builder.building import Around, build_parts, find_gables, footprint
+from house_builder.building import Around, build_parts, building_heights, find_gables, footprint
 from house_builder.building_params import BuildingParams
 from house_builder.exterior_params import ExteriorParams, PorchParams
-from house_builder.plan import Layout, area
+from house_builder.plan import Layout, area, contains, lerp
 from house_builder.porch import Site, porch_collision, porch_parts
-from house_builder.sections import (
-    SectionParams, angles_of, remains, section, section_at, turned,
+from house_builder.section_shape import (
+    frame, frames, is_shaped, reshaped, whole, with_section,
 )
-from house_builder.shape import sheets_of, without_shape
+from house_builder.sections import (
+    SectionParams, angles_of, level_of, remains, section, section_at, turned,
+)
+from house_builder.shape import (
+    all_sheets, front_at, sheets_of, with_heights, without_shape,
+)
 from house_builder.wall_edit import move_wall
 
 HOUSE = [(0, 0), (14, 0), (14, 9), (0, 9)]
@@ -143,13 +149,113 @@ def test_rooms_open_up_to_the_highest_section():
     assert top(parts["Ceiling"]) > 5
 
 
-def test_shaped_roofs_wait_while_there_are_sections():
-    plan = draw(HOUSE)
-    plan.tops = {0: 4.0}
+def framed(plan, number, above=()):
+    layout = Layout(plan)
+    level = level_of(plan.sections[number], layout, building_heights(layout))
+    return frame(plan, number, layout, level, list(above))
+
+
+def shaped(*sections, number=0, above=()):
+    """The sections with one side of one of them higher, and a gable in front of it."""
+    plan = draw(HOUSE, thickness=0.2)
+    plan.sections = list(sections)
+    made = framed(plan, number, above)
+    sheet = all_sheets(made)[0]
+    made = with_heights(made, sheet, {i: sheet.points[i][2] + 0.5 for i in sheet.ring[2:4]})
+    a, b = sheet.outline[:2]
+    made.fronts.append(front_at(all_sheets(made)[0], lerp(a, b, 0.5), 1.5, 40.0))
+    return whole(made)
+
+
+@pytest.mark.parametrize("kind", ["HIP", "GABLE", "SHED", "FLAT"])
+def test_a_section_starts_with_its_own_roof_as_cuts(kind):
+    plan = draw(HOUSE, thickness=0.2)
+    plan.sections = [box(0, 0, 14, 9, roof=kind)]
+    made = framed(plan, 0)
+    assert whole(made) == plan
+    made.part = replace(made.part, base=())  # As if something was changed.
+    by_hand = whole(made).sections[0]
+    assert is_shaped(by_hand) == (kind != "FLAT")
+    before, after = built(plan.sections[0])["Roof"], built(by_hand)["Roof"]
+    # The high side of a shed roof slopes on over its wall.
+    assert top(after) == pytest.approx(top(before), abs=0.25 if kind == "SHED" else 1e-3)
+
+
+def test_shaped_sections_grow_together_with_others():
+    plain = box(0, 0, 14, 9, roof="HIP"), box(4, -3, 9, 3, roof="HIP")
+    for number in (0, 1):
+        plan = shaped(*plain, number=number)
+        assert is_shaped(plan.sections[number]) and not is_shaped(plan.sections[1 - number])
+        assert plan.sections[number].fronts
+        parts = built(*plan.sections)
+        assert upwards(parts["Roof"]) == pytest.approx(SIZE, abs=0.02)
+
+
+def test_a_front_gable_alone_keeps_the_settings():
+    plan = draw(HOUSE, thickness=0.2)
+    plan.sections = [box(0, 0, 14, 9, roof="HIP", roof_pitch=20)]
+    made = framed(plan, 0)
+    made.fronts.append(front_at(all_sheets(made)[0], (7, 0), 3.0))
+    one = whole(made).sections[0]
+    assert one.fronts and not is_shaped(one)
+    low = top(built(one)["Roof"])
+    steep = replace(one, params=replace(one.params, roof_pitch=45.0))
+    assert top(built(steep)["Roof"]) > low + 1
+    assert "Eaves" in built(one, exterior=ExteriorParams(gable_strips=True))
+
+
+def test_automatic_roof_of_a_section():
+    plan = shaped(box(0, 0, 14, 9, roof="HIP"))
+    assert whole(without_shape(framed(plan, 0))).sections == [box(0, 0, 14, 9, roof="HIP")]
+
+
+def test_shapes_follow_the_outline():
+    one = shaped(box(0, 0, 14, 9, roof="HIP")).sections[0]
+    moved = reshaped(one, [(x + 2, y - 1) for x, y in one.points])
+    assert moved.tops == one.tops and moved.fronts[0].spot == pytest.approx((9, -1))
+    assert moved.folds[0].points[0][:2] == pytest.approx(
+        (one.folds[0].points[0][0] + 2, one.folds[0].points[0][1] - 1))
+    for points in ([(0, 0), (20, 0), (20, 9), (0, 9)], [(0, 0), (14, -3), (14, 9), (0, 9)]):
+        plan = draw(HOUSE, thickness=0.2)
+        plan.sections = [reshaped(one, points)]
+        sheet = sheets_of(framed(plan, 0))[0]
+        assert len(sheet.cuts) == len(one.folds) + 3 and sheet.fronts
+    higher = replace(one, params=replace(one.params, height=2.0))
+    assert top(built(higher)["Roof"]) == pytest.approx(top(built(one)["Roof"]) + 2.0)
+
+
+def test_shaping_beside_the_storey_above():
+    above = [[(-0.1, 3), (8, 3), (8, 9.1), (-0.1, 9.1)]]
+    for kind in ("HIP", "GABLE", "SHED", "FLAT"):
+        plan = shaped(box(0, 0, 14, 3, roof=kind), box(8, 0, 14, 9, roof=kind), above=above)
+        roof = built(*plan.sections, above=above)["Roof"]
+        assert not any(contains([(0, 3.05), (7.95, 3.05), (7.95, 9), (0, 9)], p)
+                       for p in roof.vertices)
+
+
+def test_roofs_of_other_rooms_become_sections():
+    plan = draw(HOUSE, thickness=0.2)
+    plan.add_wall((9, 0), (9, 9), 2.7, 0.2)
+    plan.sections = [box(0, 0, 9, 9, roof="HIP")]
+    layout = Layout(plan)
+    styles = [BuildingParams(roof="HIP", roof_pitch=25.0)] * 2
+    found = frames(plan, layout, styles, building_heights(layout), [])
+    assert [f.part.number for f in found] == [0, None]
+    assert whole(found[1]) == plan
+    found[1].fronts.append(front_at(all_sheets(found[1])[0], (11.5, 0), 2.0))
+    made = whole(found[1]).sections
+    assert len(made) == 2 and is_shaped(made[1]) and made[1].params.roof_pitch == 25.0
+
+
+def test_a_shaped_roof_stays_when_sections_come():
+    plan = draw(HOUSE, thickness=0.2)
+    plan.tops = {0: 3.5, 1: 3.5, 2: 2.0, 3: 2.0}
     assert sheets_of(plan)
-    plan.sections = [box(0, 0, 14, 9)]
-    assert sheets_of(plan) == []
-    assert without_shape(plan).sections == []
+    added = with_section(plan, box(4, -3, 9, 2))
+    assert len(added.sections) == 2 and not added.tops and sheets_of(added) == []
+    assert dict(added.sections[0].tops) == {0: 1.5, 1: 1.5, 2: 0.0, 3: 0.0}
+    assert with_section(plan, box(0, 0, 14, 9)).sections == [box(0, 0, 14, 9)]
+    assert without_shape(added).sections == []
 
 
 def test_sections_follow_the_walls():

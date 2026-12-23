@@ -10,14 +10,17 @@ from mathutils import Vector
 
 from . import opening_objects as objects
 from .dimensions import format_length
-from .drawn import all_plans, find_building, plan_object, read_plan, rebuild, shaped_plan
+from .drawn import (
+    PART_KEY, all_plans, find_building, plan_object, read_plan, rebuild, shapes_of,
+)
 from .guides import Mark, Span, parts, strongest
 from .overlay import draw_guides, draw_lines, is_imperial
-from .plan import MERGE_DISTANCE, segment_position
+from .plan import MERGE_DISTANCE, area, segment_position
 from .shape import (
     LOWEST, all_sheets, flattened, hit, sheets_of, slid, stop_at, with_cut, with_heights,
     with_point_at, without_cut, without_shape,
 )
+from .section_shape import whole
 from .wall_edit import Edit
 
 POINT_PIXELS, LINE_PIXELS, EDGE_PIXELS = 13, 8, 16
@@ -86,18 +89,18 @@ class SlopeMode:
             return
         mouse = self.mouse(event)
         eye = self.area.spaces.active.region_3d.view_matrix.inverted().translation
-        points, lines, edges = [], [], []
+        points, lines = [], []
         for source in all_plans():
             if not source.visible_get():
                 continue
             matrix = source.matrix_world
             try:
                 old = read_plan(source)
-                plan = shaped_plan(find_building(source), old)
-                sheets = all_sheets(plan)
+                shapes = [(plan, sheet) for plan in shapes_of(find_building(source), old)
+                          for sheet in all_sheets(plan)]
             except ValueError:
                 continue
-            for sheet in sheets:
+            for plan, sheet in shapes:
                 seen = [self.on_screen(matrix, p) for p in sheet.points]
                 away = [(matrix @ Vector(p) - eye).length for p in sheet.points]
 
@@ -124,11 +127,6 @@ class SlopeMode:
                             lines.append((0, found[0], len(lines), source, old, plan, sheet, "CUT",
                                           number, self.with_line(plan, sheet, number), found[1],
                                           (i, j)))
-                for ring in sheet.rings:
-                    for i, j in zip(ring, ring[1:] + ring[:1]):
-                        found = between(i, j, EDGE_PIXELS)
-                        if found:
-                            edges.append((found[0], source, old, plan, sheet, found[1]))
         found = min(points or lines, default=None, key=lambda f: f[:3])
         if found:
             _, _, _, source, self.old, self.plan, self.sheet, kind, number, moved, spot, alone = found
@@ -136,7 +134,71 @@ class SlopeMode:
             self.part = {"kind": kind, "cut": number, "points": moved, "spot": spot,
                          "alone": [alone] if kind == "POINT" else list(alone)}
             return
-        self.find_side(event, edges)
+        self.find_side(event)
+
+    def edges_near(self, event):
+        """The tops of outside walls close to the mouse, with how far they are from the viewer."""
+        mouse, result = self.mouse(event), []
+        eye = self.area.spaces.active.region_3d.view_matrix.inverted().translation
+        for source in all_plans():
+            if not source.visible_get():
+                continue
+            matrix = source.matrix_world
+            try:
+                old = read_plan(source)
+                shapes = [(plan, sheet) for plan in shapes_of(find_building(source), old)
+                          for sheet in all_sheets(plan)]
+            except ValueError:
+                continue
+            for plan, sheet in shapes:
+                for p, q in ((sheet.points[i], sheet.points[j]) for ring in sheet.rings
+                             for i, j in zip(ring, ring[1:] + ring[:1])):
+                    a, b = self.on_screen(matrix, p), self.on_screen(matrix, q)
+                    if a is None or b is None or math.dist(a, b) < 1:
+                        continue
+                    along, beside = segment_position(mouse, a, b)
+                    share = along / math.dist(a, b)
+                    if beside < EDGE_PIXELS and 0 <= share <= 1:
+                        spot = [c + (d - c) * share for c, d in zip(p, q)]
+                        away = (matrix @ Vector(spot) - eye).length
+                        result.append((away, source, old, plan, sheet, spot))
+        return result
+
+    def roof_under(self, event):
+        """The roof under the mouse on a storey with sections, as the nearest edge of it. Walls
+        and other roofs behind it don't count."""
+        for source in all_plans():
+            if not source.visible_get():
+                continue
+            frame, building = source.matrix_world, find_building(source)
+            origin, ray = (frame @ v for v in self.ray(event, frame))
+            seen, place, _, _, obj, _ = bpy.context.scene.ray_cast(
+                bpy.context.evaluated_depsgraph_get(), origin, (ray - frame.translation).normalized())
+            if not seen or find_building(obj) != building or obj.get(PART_KEY) not in {
+                    "Roof", "Eaves"}:
+                continue
+            try:
+                old = read_plan(source)
+                shapes = shapes_of(building, old) if old.sections else []
+                p = tuple(frame.inverted() @ place)
+                over = [(sheet.height(p), plan, sheet) for plan in shapes
+                        for sheet in all_sheets(plan) if sheet.covers(p)]
+            except ValueError:
+                continue
+            _, plan, sheet = max(over, key=lambda f: f[0] or 0.0, default=(0.0, None, None))
+            if sheet is None:
+                continue
+            best = None
+            for ring in sheet.rings:
+                for i, j in zip(ring, ring[1:] + ring[:1]):
+                    a, b = sheet.points[i], sheet.points[j]
+                    along, away = segment_position(p[:2], a[:2], b[:2])
+                    share = along / math.dist(a[:2], b[:2])
+                    if 0 <= share <= 1 and (best is None or away < best[0]):
+                        best = away, [c + (d - c) * share for c, d in zip(a, b)]
+            if best:
+                return 0.0, source, old, plan, sheet, best[1]
+        return None
 
     @staticmethod
     def with_point(plan, sheet, number, i):
@@ -161,20 +223,29 @@ class SlopeMode:
         held = {i for k, other in sheet.cuts.items() if k != number for i in other[1:-1]}
         return [i for i in on if i in rim or i not in held or i in on[1:-1]] or on
 
-    def find_side(self, event, edges):
+    def find_side(self, event):
         """The outside wall under the mouse, or whose top is near it."""
         found = self.find_wall(event)
+        nearest = min(self.edges_near(event), key=lambda e: e[0], default=None)
+        # Roof sections can stand apart from the walls, and in front of them.
+        if nearest is None or nearest[2].sections:
+            nearest = nearest or self.roof_under(event)
+        if nearest and nearest[2].sections:
+            found = None
         if found:
             building, layout, wall, along, z, _ = found
             a, d = layout.start((wall, 0)), layout.direction((wall, 0))
             p = (a[0] + d[0] * along, a[1] + d[1] * along)
             self.building, self.old = building.name, layout.source
-            self.plan = shaped_plan(building, self.old)
-            sheets = [s for s in all_sheets(self.plan) if self.side_at(s, p) is not None]
-            self.sheet = min(sheets, default=None, key=lambda s: abs(  # Of two roofs at one wall.
-                s.points[self.side_at(s, p)[0]][2] - (z or 0.0)))
+            shapes = [(plan, s) for plan in shapes_of(building, self.old)
+                      for s in all_sheets(plan) if self.side_at(s, p) is not None]
+            self.plan, self.sheet = min(shapes, default=(self.old, None), key=lambda f: (
+                round(abs(f[1].points[self.side_at(f[1], p)[0]][2] - (z or 0.0)), 1),
+                area(f[1].outline)))  # Of the roofs at this wall.
             if self.sheet is None:
-                if layout.is_inside((wall, 0)) and layout.is_inside((wall, 1)):
+                if self.old.sections:
+                    self.message = "Point at the edge of a roof"
+                elif layout.is_inside((wall, 0)) and layout.is_inside((wall, 1)):
                     self.message = "Point at an outside wall"
                 elif wall >= layout.straight:
                     self.message = "Point at a straight wall, not at a rounded corner"
@@ -183,8 +254,8 @@ class SlopeMode:
                 return
             top = self.sheet.points[self.side_at(self.sheet, p)[0]][2] if z is None else z
             spot = (*p, top)
-        elif edges:
-            _, source, self.old, self.plan, self.sheet, spot = min(edges, key=lambda e: e[0])
+        elif nearest:
+            _, source, self.old, self.plan, self.sheet, spot = nearest
             self.building = find_building(source).name
         else:
             return
@@ -367,11 +438,11 @@ class SlopeMode:
             matrix = source.matrix_world
             try:
                 old = read_plan(source)
-                plan = shaped_plan(find_building(source), old)
-                sheets = all_sheets(plan)
+                shapes = [(plan, sheet) for plan in shapes_of(find_building(source), old)
+                          for sheet in all_sheets(plan)]
             except ValueError:
                 continue
-            for number, sheet in enumerate(sheets):
+            for number, (plan, sheet) in enumerate(shapes):
                 if start and number != self.drawing["sheet"]:
                     continue
                 seen = [self.on_screen(matrix, p) for p in sheet.points]
@@ -495,6 +566,8 @@ class SlopeMode:
 
     def show_plan(self, building, plan):
         """Rebuild the roof with a change that isn't finished yet."""
+        self.held["shape"] = plan
+        plan = whole(plan)
         self.held["edit"] = Edit(plan, [plan.ends(w) for w in plan.walls], [])
         self.message = self.note = ""
         try:
@@ -554,11 +627,22 @@ class SlopeMode:
 
     def shown_sheet(self):
         """The sheet with the change that is going on."""
-        edit = self.held["edit"] if self.held else None
-        if edit is None:
+        plan = self.held.get("shape") if self.held else None
+        if plan is None:
             return self.sheet
         outline = self.sheet.outline
-        return next((s for s in all_sheets(edit.plan) if s.outline == outline), None)
+        return next((s for s in all_sheets(plan) if s.outline == outline), None)
+
+    def shapes_now(self, source):
+        """The plans of the roofs of a storey, with the change that is going on."""
+        building = find_building(source)
+        plan = self.held.get("shape") if self.held and building.name == self.building else None
+        if plan is None:
+            return shapes_of(building, read_plan(source))
+        if plan.part is None:
+            return [plan]
+        return [plan if p.part.number == plan.part.number and p.part.section.points
+                == plan.part.section.points else p for p in shapes_of(building, plan.part.storey)]
 
     def shape_keys(self):
         if self.drawing:
@@ -586,12 +670,10 @@ class SlopeMode:
         context = bpy.context
         for source in all_plans():
             if source.visible_get():
-                building = find_building(source).name
-                held = self.held and building == self.building
                 try:
-                    plan = self.held["edit"].plan if held and self.held["edit"] else (
-                        shaped_plan(find_building(source), read_plan(source)))
-                    sheets, shaped = all_sheets(plan), sheets_of(plan)
+                    shapes = self.shapes_now(source)
+                    sheets = [s for plan in shapes for s in all_sheets(plan)]
+                    shaped = [s for plan in shapes for s in sheets_of(plan)]
                 except ValueError:
                     continue
                 for sheet in shaped:

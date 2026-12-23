@@ -15,7 +15,7 @@ from .eaves import RoofEdge
 from .materials import ROOF
 from .meshdata import MeshData, _axes, dot, face_normal
 from .params import material_setting, setting
-from .plan import Layout, Point, area, contains, lerp, segment_position
+from .plan import Fold, Front, Layout, Point, area, contains, lerp, segment_position
 from .polygons import convex_pieces, simplify
 from .regions import combine, joined, pieces
 
@@ -57,6 +57,10 @@ class Section:
     points: tuple[Point, ...]
     params: SectionParams = SectionParams()
     name: str = ""
+    # What was shaped by hand, with heights from where its roof starts. See section_shape.py.
+    tops: tuple[tuple[int, float], ...] = ()  # The corners that have a height.
+    folds: tuple[Fold, ...] = ()
+    fronts: tuple[Front, ...] = ()
 
     def sides(self):
         return zip(self.points, self.points[1:] + self.points[:1])
@@ -136,7 +140,7 @@ def outlines_of(one: Section, layout: Layout, level: float, above, higher=()) ->
     rooms = [r.centre for r in layout.rooms
              if r.height > level + 0.01]  # It leans on those too.
     chosen, sides = angles_of(one), list(one.sides())
-    halves = [max((h for a, b, h in walls if _touches(side, (a, b))), default=0.0)
+    halves = [max((h for a, b, h in walls if touches(side, (a, b))), default=0.0)
               for side in sides]
     result = []
     higher = [list(s.points) for s in higher]
@@ -169,7 +173,7 @@ def outlines_of(one: Section, layout: Layout, level: float, above, higher=()) ->
     return result
 
 
-def _touches(side, wall) -> bool:
+def touches(side, wall) -> bool:
     """Whether a wall runs along a side, at least for a part of it."""
     (a, b), length = side, math.dist(*side)
     d = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
@@ -243,11 +247,14 @@ def spaces_of(roof: RoofEdge, houses) -> list[Space]:
                         length = math.dist(a, b)
                         out = ((b[1] - a[1]) / length, (a[0] - b[0]) / length, 0.0)
                         middle = lerp(a, b, 0.5)
-                        outer = any(
-                            _along(middle, line) for line in (roof.edge, roof.wall, *houses))
+                        outer = along_any(middle, (roof.edge, roof.wall, *houses))
                         planes.append((out, dot(out, (*a, 0.0)), outer))
                     result.append(Space(planes))
     return result
+
+
+def along_any(p, outlines) -> bool:
+    return any(_along(p, outline) for outline in outlines)
 
 
 def _along(p, outline) -> bool:
@@ -357,8 +364,9 @@ def carried(one: Section, plan, ends, moved) -> Section:
                 p = (p[0] + new[0][0] - old[0][0], p[1] + new[0][1] - old[0][1])
                 break
         points.append(p)
-    made = section(points, one.params, one.name) if points != list(one.points) else one
-    return made or one
+    from .section_shape import reshaped
+
+    return reshaped(one, points) or one if points != list(one.points) else one
 
 
 def section_at(sections, p: Point) -> int | None:

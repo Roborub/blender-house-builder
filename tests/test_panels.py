@@ -1,6 +1,6 @@
 """The House Materials tab offers every material setting."""
 
-from dataclasses import fields
+from dataclasses import fields, replace
 
 import pytest
 
@@ -98,6 +98,7 @@ def test_roof_sections(addon):  # noqa: F811
     from house_builder import material_ui, section_ui
     from house_builder.drawn import new_building, plan_object, read_plan, rebuild
     from house_builder.meshes import with_role
+    from house_builder.plan import Fold, Front
     from house_builder.sections import SectionParams, section
 
     assert drawn(section_ui.HOUSE_PT_sections) == []
@@ -128,6 +129,15 @@ def test_roof_sections(addon):  # noqa: F811
     settings.roof_sections[1].height = 3.0
     assert height() > before + 1
     settings.roof_sections[1].name = "Porch"
+    shaped = read_plan(source)
+    fold = Fold(((2.0, -2.0, 1.0), (2.0, 1.0, 1.0)))
+    front = Front((3.0, 0.0), (-1.0, 0.0), 1.0, 40.0)
+    shaped.sections[1] = replace(shaped.sections[1], tops=((0, 0.5),), folds=(fold,), fronts=(front,))
+    rebuild(building, shaped)
+    assert read_plan(source).sections == shaped.sections
+    assert "roof_pitch" not in {name for _, name in drawn(section_ui.HOUSE_PT_sections)}
+    assert bpy.ops.house_builder.reset_section() == {"FINISHED"}
+    assert not read_plan(source).sections[1].folds
     settings.active_section = 0
     assert bpy.ops.house_builder.remove_section() == {"FINISHED"}
     assert [r.name for r in settings.roof_sections] == ["Porch"]

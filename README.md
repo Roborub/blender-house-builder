@@ -106,8 +106,15 @@ one. A raised section stands on walls, which makes tiers. A lower section beside
 walls. All of them leave out the floor above and lean on it.
 
 Rooms without a section keep the roof from **Rooms and Roof**, and so does a room that sections cover
-for less than half. While a floor has sections, a roof made with **Slope Roof** or **Front Gable** is
-put aside. It comes back when the last section is removed.
+for less than half.
+
+**Slope Roof** and **Front Gable** work on sections too. Point at the edge of a section or at its roof,
+and cut it, drag its sides up or down, or put a gable in front of it. The cuts and gables belong to that
+section and follow when it moves, grows or is raised. Used on the roof of rooms without a section, they
+turn that roof into one. A roof that was shaped before the first section is drawn stays, as sections
+of its own, unless the new one covers most of it. The walls below sections stay as high as they are, so
+the sides of a section can't go lower than that. **Automatic Roof** in the panel, or A in those tools,
+gives a section the roof from its settings again.
 
 A section that covers most of a porch takes the place of the porch's own roof, and the posts reach up
 to it. The porch gets its roof back when the section goes away.

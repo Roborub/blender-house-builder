@@ -22,13 +22,14 @@ SEAM = (0.025, 0.025)  # Width and height.
 
 
 def add_strips(mesh: MeshData, layout: Layout, placed: list[Placed], params: ExteriorParams,
-               thickness: float) -> None:
-    """``thickness`` is that of the roof over the gables, which the strips stay below."""
+               thickness: float, sections=()) -> None:
+    """``thickness`` is that of the roof over the gables, which the strips stay below.
+    ``sections`` has the gables of roof sections."""
     if not params.gable_strips:
         return
     deep = params.strip_depth
-    for sheet in sheets_of(layout.source):
-        for fitted in sheet.fronts.values():
+    for fronts in ([s.fronts.values() for s in sheets_of(layout.source)], sections):
+        for fitted in (f for some in fronts for f in some):
             a, b = fitted.feet
             width = fitted.width
             d = ((b[0] - a[0]) / width, (b[1] - a[1]) / width)

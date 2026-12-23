@@ -3,21 +3,39 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 
+from .plan import Fold, Front
 from .properties import read_params, write_params
 from .sections import Section, SectionParams, section
 from .state import paused
 
 
-def outline(record) -> list[tuple[float, float]]:
-    return [tuple(p) for p in json.loads(record.shape)] if record.shape else []
+def read_one(record) -> Section | None:
+    stored = json.loads(record.shape) if record.shape else []
+    shape = stored if isinstance(stored, dict) else {"points": stored}
+    points = tuple(tuple(p) for p in shape["points"])
+    made = section(points, read_params(SectionParams, record), record.name)
+    if made is None or len(shape) < 2:
+        return made
+    return replace(  # The heights are numbered by corner.
+        made, points=points, tops=tuple((i, z) for i, z in shape["tops"]),
+        folds=tuple(Fold(tuple(map(tuple, f["points"])), tuple(f["loose"]))
+                    for f in shape["folds"]),
+        fronts=tuple(Front(tuple(f["spot"]), tuple(f["inward"]), f["width"], f["pitch"])
+                     for f in shape["fronts"]))
+
+
+def _shape(one: Section) -> str:
+    if not (one.tops or one.folds or one.fronts):
+        return json.dumps(one.points)
+    return json.dumps({
+        "points": one.points, "tops": one.tops,
+        "folds": [asdict(f) for f in one.folds], "fronts": [asdict(f) for f in one.fronts]})
 
 
 def read(settings) -> list[Section]:
-    found = (section(outline(r), read_params(SectionParams, r), r.name)
-             for r in settings.roof_sections)
-    return [s for s in found if s]
+    return [s for s in map(read_one, settings.roof_sections) if s]
 
 
 def write(settings, sections) -> None:
@@ -36,7 +54,7 @@ def write(settings, sections) -> None:
                 name, number = f"Roof_{number}", number + 1
             names.add(name)
             record.name = name
-            record.shape = json.dumps(one.points)
+            record.shape = _shape(one)
             write_params(record, one.params)
         if settings.active_section >= len(records):
             settings.active_section = len(records) - 1

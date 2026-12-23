@@ -147,7 +147,7 @@ def lower(layout: Layout) -> list[Sheet]:
     walls = layout.plan.walls
     together: list[tuple[set[int], list[float]]] = []  # Walls and the heights above them.
     for sheet in sheets:
-        inside = _grown(sheet.outline, 0.02)
+        inside = grown(sheet.outline, 0.02)
         own = {i for i, w in enumerate(walls)
                if all(contains(inside, p) for p in layout.plan.ends(w))}
         heights = [z for *_, z in sheet.points]
@@ -639,7 +639,7 @@ def _sees(corners, i: int, j: int) -> bool:
     return True
 
 
-def _grown(outline: list[Point], reach: float) -> list[Point]:
+def grown(outline: list[Point], reach: float) -> list[Point]:
     """Every corner of an outline moved so that its edges are ``reach`` further out."""
     result = []
     n = len(outline)
@@ -665,7 +665,7 @@ def extended(sheet: Sheet, reach: float) -> Sheet:
 
 
 def _beyond(sheet: Sheet, ring: list[Point], reach: float) -> list[tuple[list[Point], int]]:
-    far = _grown(ring, reach)
+    far = grown(ring, reach)
     n = len(ring)
     beside = []  # The plane at each edge of the outside.
     for i in range(n):

@@ -20,6 +20,7 @@ from .guides import wall_span
 from .overlay import draw_guides, draw_lines, is_imperial
 from .plan import Layout, Plan, segment_position
 from .section_mode import SectionMode
+from .section_shape import whole
 from .slope_mode import SHAPE_KEYS, SlopeMode
 from .viewport_tool import (
     DIGITS, DRAG_PIXELS, NAVIGATION, REACH_PIXELS, ViewportTool, box_lines, is_tool_running,
@@ -196,9 +197,6 @@ class HOUSE_OT_edit_walls(SectionMode, FrontMode, SlopeMode, ViewportTool, bpy.t
             return
         if self.mode in SHAPING:
             self.find_shape(event) if self.mode == "SLOPE" else self.find_front(event)
-            if self.plan.sections and self.part:
-                self.clear_shape()
-                self.message = "Remove the roof sections first. They replace this roof"
             return
         if self.mode in {"CORNER", "ROUND"}:
             self.find_corner(event)
@@ -314,7 +312,7 @@ class HOUSE_OT_edit_walls(SectionMode, FrontMode, SlopeMode, ViewportTool, bpy.t
         before = (building.name, self.old or self.plan, objects.snapshot(building),
                   fixtures.snapshot(building))
         try:
-            rebuild(building, plan)
+            rebuild(building, whole(plan))
         except ValueError as error:
             self.message = str(error)
             return
@@ -326,11 +324,12 @@ class HOUSE_OT_edit_walls(SectionMode, FrontMode, SlopeMode, ViewportTool, bpy.t
 
     def pick_up(self, building, event):
         openings = objects.snapshot(building)
-        placed = place(Layout(self.plan), [o for o, _ in openings])
+        plan = self.old or self.plan  # Not that of one roof section.
+        placed = place(Layout(plan), [o for o, _ in openings])
         self.held = {
             "openings": openings,
             "fixtures": fixtures.snapshot(building),
-            "walls": [p.wall if p and p.wall < len(self.plan.walls) else None for p in placed],
+            "walls": [p.wall if p and p.wall < len(plan.walls) else None for p in placed],
             "edit": None,
         }
         self.pressed = (event.mouse_x, event.mouse_y)
