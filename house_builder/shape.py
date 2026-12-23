@@ -15,7 +15,7 @@ import math
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
-from .plan import MERGE_DISTANCE, Apart, Fold, Layout, Plan, Point, area, contains, crossing, lerp
+from .plan import MERGE_DISTANCE, Apart, Fold, Front, Layout, Plan, Point, area, contains, crossing, lerp
 from .plan import segment_position
 from .polygons import clip, convex_pieces
 from .regions import combine
@@ -40,6 +40,7 @@ class Sheet:
     patches: list[tuple[list[Point], int]] = field(default_factory=list)  # Outlines, planes.
     holes: list[list[int]] = field(default_factory=list)  # Around other roofs in the middle.
     group: int = 0  # Which heights of the plan it uses, see Plan.tops_of.
+    fronts: dict[int, "Fitted"] = field(default_factory=dict)  # By their number in the plan.
 
     @property
     def rings(self) -> list[list[int]]:
@@ -104,6 +105,37 @@ class Sheet:
         return result
 
 
+@dataclass(frozen=True)
+class Fitted:
+    """How a gable in front of the roof turned out."""
+
+    feet: tuple[Point, Point]
+    peak: Point
+    end: Point  # Where its ridge runs into the slope behind it.
+    base: float
+    top: float
+
+    @property
+    def width(self) -> float:
+        return math.dist(*self.feet)
+
+    @property
+    def pitch(self) -> float:
+        return math.degrees(math.atan2(self.top - self.base, self.width / 2))
+
+    def cuts(self) -> list[Fold]:
+        """The ridge, and a valley on each side of it."""
+        end = (*self.end, self.top)
+        return [Fold(((*p, z), end), (False, True))
+                for p, z in ((self.peak, self.top), *((foot, self.base) for foot in self.feet))]
+
+    def height(self, p) -> float | None:
+        """How high its front is at a place on the wall."""
+        if not _between(p, *self.feet, 1e-3):
+            return None
+        return self.top - (self.top - self.base) * math.dist(p, self.peak) / (self.width / 2)
+
+
 def lower(layout: Layout) -> list[Sheet]:
     """The sheets of a layout. Connected walls end below the lowest spot of theirs.
 
@@ -147,13 +179,35 @@ def reach_of(plan: Plan, overhang: float = 0.0) -> float:
 
 
 def sheets_of(plan: Plan) -> list[Sheet]:
-    """The sheets with a cut or a wall that moved, and those next to them."""
+    """The sheets with a cut or a wall that moved, and those next to them, with their gables."""
     sheets = all_sheets(plan)
     found = [bool(s.group) or has_shape(plan, s) for s in sheets]
     for _ in sheets if plan.apart else ():
         for k, sheet in enumerate(sheets):
             found[k] = found[k] or any(f and touching(sheet, s) for f, s in zip(found, sheets))
-    return [sheet for sheet, shaped in zip(sheets, found) if shaped]
+    key = _key(plan)
+    return [_with_fronts(*key, tuple(plan.fronts), k) if plan.fronts else sheet
+            for k, (sheet, shaped) in enumerate(zip(sheets, found)) if shaped]
+
+
+@lru_cache(64)
+def _with_fronts(points, walls, tops, folds, apart, fronts, number: int) -> Sheet:
+    """A sheet with the gables in front of it. Those that don't fit are left out."""
+    plan = _plan(points, walls, tops, folds, apart)
+    sheet = _all_sheets(points, walls, tops, folds, apart)[number]
+    rings = [[sheet.points[i][:2] for i in ring] for ring in sheet.rings]
+    cuts = {k: plan.folds[k] for k in sheet.cuts}
+    fitted: dict[int, Fitted] = {}
+    for n, front in enumerate(fronts):
+        found = fit(sheet, front)
+        if found is None:
+            continue
+        fitted[n] = found
+        cuts.update({-1 - 3 * n - k: cut for k, cut in enumerate(found.cuts())})
+        sheet = _sheet(plan, [sheet.outline, *rings[1:]], sheet.group, cuts, fitted.values())
+        _divide(sheet)
+    sheet.fronts = fitted
+    return sheet
 
 
 def has_shape(plan: Plan, sheet: Sheet) -> bool:
@@ -184,16 +238,26 @@ def shared(a: Point, b: Point, c: Point, d: Point) -> tuple[float, float] | None
 
 
 def all_sheets(plan: Plan) -> list[Sheet]:
-    """The same for all connected rooms, also those that are still flat."""
-    key = (tuple(plan.points), tuple(plan.walls), tuple(sorted(plan.tops.items())),
-           tuple(plan.folds), tuple((a.spot, tuple(sorted(a.tops.items()))) for a in plan.apart))
-    return list(_all_sheets(*key))
+    """The same for all connected rooms, also those that are still flat, without gables in front.
+
+    These are what the cuts and heights in the plan are about.
+    """
+    return list(_all_sheets(*_key(plan)))
+
+
+def _key(plan: Plan):
+    return (tuple(plan.points), tuple(plan.walls), tuple(sorted(plan.tops.items())),
+            tuple(plan.folds), tuple((a.spot, tuple(sorted(a.tops.items()))) for a in plan.apart))
+
+
+def _plan(points, walls, tops, folds, apart) -> Plan:
+    return Plan(list(points), list(walls), tops=dict(tops), folds=list(folds),
+                apart=[Apart(spot, dict(own)) for spot, own in apart])
 
 
 @lru_cache(64)
 def _all_sheets(points, walls, tops, folds, apart) -> tuple[Sheet, ...]:
-    plan = Plan(list(points), list(walls), tops=dict(tops), folds=list(folds),
-                apart=[Apart(spot, dict(own)) for spot, own in apart])
+    plan = _plan(points, walls, tops, folds, apart)
     found = outlines_of(plan)
     owners = []
     for fold in folds:  # The roof that the middle of the cut is in.
@@ -287,8 +351,11 @@ def _line(rings, fold: Fold) -> tuple[Point, Point] | None:
     return (start, end) if math.dist(start, end) > MERGE_DISTANCE else None
 
 
-def _sheet(plan: Plan, rings, group: int, folds: dict[int, Fold]) -> Sheet:
-    """All points of a sheet with their heights, and the lines between them."""
+def _sheet(plan: Plan, rings, group: int, folds: dict[int, Fold], fronts=()) -> Sheet:
+    """All points of a sheet with their heights, and the lines between them.
+
+    The outside goes up to the ``fronts``.
+    """
     points: list[tuple[float, float, float]] = []
     tops = plan.tops_of(group)
 
@@ -341,6 +408,11 @@ def _sheet(plan: Plan, rings, group: int, folds: dict[int, Fold]) -> Sheet:
             on.append(i)
         if on[0] != on[1]:
             cuts[k] = on
+    for front in fronts:
+        for i in {i for ring in around for i in ring}:
+            z = front.height(points[i][:2])
+            if z is not None:
+                points[i] = (*points[i][:2], z)
     for k in cuts:
         a, b = lines[k][0]
         for m in cuts:
@@ -766,50 +838,9 @@ def _useful(plan: Plan) -> set[int]:
     return result
 
 
-def gable_of(sheet: Sheet, number: int) -> list[int]:
-    """The cuts of a front gable, if this one is its ridge: they come from one wall and meet."""
-    on, rim = sheet.cuts[number], sheet.rim
-    if len(on) != 2 or (on[0] in rim) == (on[1] in rim):
-        return []
-    foot, tip = on if on[0] in rim else on[::-1]
-    around = [k for k, other in sheet.cuts.items() if tip in other]
-    feet = []
-    for k in around:
-        other = sheet.cuts[k]
-        if len(other) != 2 or (other[0] if other[1] == tip else other[1]) not in rim:
-            return []
-        feet.append(sheet.points[other[0] if other[1] == tip else other[1]][:2])
-    if len(feet) != 3:
-        return []
-    a, b = max(((p, q) for p in feet for q in feet), key=lambda e: math.dist(*e))
-    middle = sheet.points[foot][:2]
-    straight = all(_between(p, a, b) for p in feet)
-    return around if straight and middle not in (a, b) else []
-
-
-def _slid_gable(plan: Plan, sheet: Sheet, cuts: list[int], by: Point) -> Plan | None:
-    result = plan.copy()
-    for k in cuts:
-        fold = _fold(sheet, k)
-        points = [(p[0] + by[0], p[1] + by[1], p[2]) for p in fold.points]
-        for p, loose in zip((points[0], points[-1]), fold.loose):
-            if loose and (sheet.height(p) is None or abs(sheet.height(p) - p[2]) > 0.01):
-                return None  # The slope behind it ends.
-            if not loose and not any(  # Clear of the corners.
-                    _between(p, a, b, 1e-4) and min(math.dist(p[:2], a), math.dist(p[:2], b)) > 0.05
-                    for ring in [sheet.outline] for a, b in zip(ring, ring[1:] + ring[:1])):
-                return None
-        result.folds[k] = Fold(tuple(points), fold.loose)
-    return result if _same_cuts(result, sheet) else None
-
-
 def slid(plan: Plan, sheet: Sheet, number: int, by: Point) -> Plan | None:
     """The plan with a cut further to the side. It keeps its heights, and the cuts that stop
-    at it follow. The ridge of a front gable takes all of it along. None if it doesn't fit there.
-    """
-    gable = gable_of(sheet, number)
-    if gable:
-        return _slid_gable(plan, sheet, gable, by)
+    at it follow. None if it doesn't fit there."""
     fold = _fold(sheet, number)
     a, b = fold.points[0][:2], fold.points[-1][:2]
     line = tuple((p[0] + by[0], p[1] + by[1]) for p in (a, b))
@@ -919,23 +950,43 @@ def _meeting(sheet: Sheet, cut: int, point: int, first: Point, last: Point) -> f
     return None
 
 
-def with_gable(plan: Plan, sheet: Sheet, p: Point, width: float, pitch: float) -> Plan | None:
-    """The plan with a gable on an outside wall, whose ridge runs into the slope behind it.
-
-    ``p`` is the middle of it on the wall. It gets smaller if it doesn't fit. None if there is
-    no slope that goes up from there.
-    """
-    side = None
+def _level_run(sheet: Sheet, front: Front) -> tuple[Point, Point, float] | None:
+    """The straight and level part of the outside around a gable, and how high it is."""
     for ring in sheet.rings:
-        for i, j in zip(ring, ring[1:] + ring[:1]):
-            if _between(p, sheet.points[i][:2], sheet.points[j][:2]):
-                side = sheet.points[i], sheet.points[j]
-    if side is None or abs(side[0][2] - side[1][2]) > 0.01:
+        n = len(ring)
+        corners = [sheet.points[i] for i in ring]
+        for k in range(n):
+            a, b = corners[k], corners[(k + 1) % n]
+            across = (a[1] - b[1]) * front.inward[0] + (b[0] - a[0]) * front.inward[1]
+            if across <= 0 or not _between(front.spot, a[:2], b[:2]) or abs(a[2] - b[2]) > 0.01:
+                continue
+
+            def goes_on(p, a=a, b=b):
+                return abs(p[2] - a[2]) < 0.01 and (
+                    segment_position(p, a[:2], b[:2])[1] < MERGE_DISTANCE)
+
+            first, last = k, k + 1
+            while last - first < n and goes_on(corners[(first - 1) % n]):
+                first -= 1
+            while last - first < n and goes_on(corners[(last + 1) % n]):
+                last += 1
+            return corners[first % n][:2], corners[last % n][:2], a[2]
+    return None
+
+
+def fit(sheet: Sheet, front: Front) -> Fitted | None:
+    """A gable whose ridge runs into the slope behind the wall, at most as high as that goes.
+
+    It gets smaller where it doesn't fit. None if no slope goes up from there.
+    """
+    run = _level_run(sheet, front)
+    if run is None:
         return None
-    a, b = side[0][:2], side[1][:2]
+    a, b, base = run
     length = math.dist(a, b)
     d = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
-    along, base = segment_position(p, a, b)[0], side[0][2]
+    along = segment_position(front.spot, a, b)[0]
+    p = lerp(a, b, along / length)
     plane = sheet.plane_at((p[0] - d[1] * 0.02, p[1] + d[0] * 0.02))
     if plane is None:
         return None
@@ -943,22 +994,42 @@ def with_gable(plan: Plan, sheet: Sheet, p: Point, width: float, pitch: float) -
     uphill = -x * d[1] + y * d[0]
     if uphill < 0.05:
         return None
-    half = min(width / 2, along - 0.05, length - along - 0.05)
+    inwards = (p[0] - d[1], p[1] + d[0])
+    top = stop_at(sheet, p, inwards)
+    farthest = math.dist(p, top) if top else math.inf
+    ends = [segment_position(sheet.points[i][:2], a, b) for on in sheet.cuts.values()
+            for i in (on[0], on[-1])]
+    half = min(front.width / 2, along - 0.05, length - along - 0.05)
     while half > 0.3:
-        rise = half * math.tan(math.radians(pitch))
-        deep = rise / uphill
-        feet = [lerp(a, b, (along + s) / length) for s in (-half, half)]
+        deep = min(half * math.tan(math.radians(front.pitch)) / uphill, farthest)
+        if farthest - deep < 0.1:
+            deep = farthest  # Its ridge meets the one of the house.
         end = (p[0] - d[1] * deep, p[1] + d[0] * deep)
-        spots = [lerp(q, end, t) for q in (*feet, p) for t in (0.05, 0.5, 1.0)]
-        crossed = any(stop_at(sheet, q, end) and math.dist(q, stop_at(sheet, q, end))
-                      < math.dist(q, end) + 0.05 for q in (*feet, p))
-        if not crossed and all(sheet.plane_at(q) == plane for q in spots):
-            result = plan.copy()
-            for q, z in ((p, base + rise), *((q, base) for q in feet)):
-                result.folds.append(Fold(((*q, round(z, 5)), (*end, round(base + rise, 5))),
-                                         (False, True)))
-            return result
-        half *= 0.9
+        feet = tuple(lerp(a, b, (along + side) / length) for side in (-half, half))
+        spots = [lerp(q, end, t) for q in (*feet, p) for t in (0.03, 0.5, 0.97)]
+        stops = [(q, stop_at(sheet, q, end)) for q in feet]
+        crossed = any(stop and math.dist(q, stop) < math.dist(q, end) - 0.02 for q, stop in stops)
+        taken = any(away < MERGE_DISTANCE and abs(u - along) < half - MERGE_DISTANCE
+                    for u, away in ends)
+        if not crossed and not taken and all(sheet.plane_at(q) == plane for q in spots):
+            return Fitted(feet, p, end, base, base + deep * uphill)
+        half *= 0.98
+    return None
+
+
+def front_at(sheet: Sheet, p: Point, width: float, pitch: float | None = None) -> Front | None:
+    """A new gable around a place on an outside wall, as steep as the slope behind it."""
+    for ring in sheet.rings:
+        for i, j in zip(ring, ring[1:] + ring[:1]):
+            a, b = sheet.points[i][:2], sheet.points[j][:2]
+            if _between(p, a, b):
+                length = math.dist(a, b)
+                inward = ((a[1] - b[1]) / length, (b[0] - a[0]) / length)
+                if pitch is None:
+                    plane = sheet.plane_at((p[0] + inward[0] * 0.02, p[1] + inward[1] * 0.02))
+                    pitch = 20.0 if plane is None else max(20.0, math.degrees(
+                        math.atan(math.hypot(*sheet.planes[plane][1:]))))
+                return Front(tuple(p), inward, width, pitch)
     return None
 
 
@@ -966,6 +1037,7 @@ def flattened(plan: Plan, sheet: Sheet) -> Plan:
     """The plan with a level roof at the top of the walls, and no cuts."""
     result = plan.copy()
     result.folds = [f for k, f in enumerate(plan.folds) if k not in sheet.cuts]
+    result.fronts = [f for f in plan.fronts if not _on(sheet, f.spot)]
     for i, p in enumerate(plan.points):
         if _on(sheet, p):
             result.tops_of(sheet.group)[i] = max(
@@ -976,7 +1048,7 @@ def flattened(plan: Plan, sheet: Sheet) -> Plan:
 def without_shape(plan: Plan) -> Plan:
     """The plan with the roof that its rooms' settings give it."""
     result = plan.copy()
-    result.tops, result.folds, result.apart = {}, [], []
+    result.tops, result.folds, result.apart, result.fronts = {}, [], [], []
     return result
 
 
@@ -1069,7 +1141,7 @@ def with_own_roof(plan: Plan, spot: Point, own: bool) -> Plan:
     room = next((r.centre for r in layout.rooms if contains(r.centre, spot)), None)
     if room is None or own == any(contains(room, a.spot) for a in plan.apart):
         return plan
-    old = sheets_of(plan)
+    old = sheets_of(replace(plan, fronts=[]))
     result = plan.copy()
     result.folds = []
     if own:
