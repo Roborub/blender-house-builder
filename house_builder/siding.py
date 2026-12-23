@@ -249,11 +249,12 @@ def add_gable_siding(mesh: MeshData, roof, params: ExteriorParams) -> None:
         def at(p, depth, a=a, d=d, out=out):
             return (a[0] + d[0] * p[0] + out[0] * depth, a[1] + d[1] * p[0] + out[1] * depth, p[1])
 
-        shape = simplify([((x - a[0]) * d[0] + (y - a[1]) * d[1], roof.top + h * roof.slope)
+        base = roof.low if i in roof.rakes else roof.top
+        shape = simplify([((x - a[0]) * d[0] + (y - a[1]) * d[1], base + h * roof.slope)
                           for x, y, h in corners])
         shape = shape if area(shape) > 0 else shape[::-1]
         for piece in convex_pieces(shape):
-            _gable_boards(mesh, at, d, out, piece, roof.top, params)
+            _gable_boards(mesh, at, d, out, piece, base, params)
         ends = list(zip(shape, shape[1:] + shape[:1]))
         level = [abs(q[1] - p[1]) < 1e-4 for p, q in ends]
         inner = spread(shape, [0.0 if low else -RAKE[0] for low in level])[0]

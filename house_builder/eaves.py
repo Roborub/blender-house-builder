@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .exterior_params import ExteriorParams
 from .materials import METAL, ROOF, TRIM
@@ -30,6 +30,9 @@ class RoofEdge:
     slopes: list  # Edge number and corners of each face, one metre up per metre in.
     slope: float
     material: str = ROOF
+    rakes: dict[int, float] = field(default_factory=dict)  # How far it reaches over gables.
+    pitches: list[float] = field(default_factory=list)  # In degrees. 90 is upright.
+    failed: bool = False  # It is flat because its slopes don't meet.
 
     def piece(self, i: int):
         """The start of one piece on the wall and on the edge, its direction and length."""

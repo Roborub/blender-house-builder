@@ -10,7 +10,8 @@ from mathutils import Matrix  # noqa: E402
 import house_builder  # noqa: E402
 from house_builder import icons, opening_objects, opening_ui, room_records  # noqa: E402
 from house_builder.drawn import (  # noqa: E402
-    find_building, new_building, plan_object, read_plan, rebuild, remove_building,
+    ROOF_FAILED, add_storey, find_building, new_building, plan_object, read_plan, rebuild,
+    remove_building, roof_above,
 )
 from house_builder.export import export_building  # noqa: E402
 from house_builder.meshes import with_role  # noqa: E402
@@ -584,3 +585,18 @@ def test_all_rooms_shows_what_the_rooms_have(building):
     assert settings.ceiling is False
     settings.ceiling = True
     assert all(r.ceiling for r in settings.rooms)
+
+
+def test_slopes_are_kept_in_the_plan_object(building):
+    plan = read_plan(plan_object(building))
+    outer = [i for i, w in enumerate(plan.walls) if roof_above(building, i)[0]]
+    assert outer and all(roof_above(building, i) == (30, "HIP") for i in outer)
+    rebuild(building, plan.sloped({outer[0]}, 90.0))
+    again = read_plan(plan_object(building))
+    changed = next(i for i, w in enumerate(again.walls) if w.slope)
+    assert again.walls[changed].slope == 90 and roof_above(building, changed) == (90, "HIP")
+    assert not plan_object(building)[ROOF_FAILED]
+    # A storey on top takes the roof away, and starts with the same slopes.
+    upper = add_storey(building)
+    assert roof_above(building, changed)[0] is None
+    assert [w.slope for w in read_plan(plan_object(upper)).walls].count(90) == 1

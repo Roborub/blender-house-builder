@@ -29,6 +29,7 @@ from .siding import add_corner_boards, add_gable_siding, add_siding
 from .solids import DOWN, UP, prism, square
 from .supports import add_supports, collision as support_collision
 
+GABLE = 90.0  # The slope of an upright end.
 PARTS = ("Walls", "Floor", "Ceiling", "Roof", "Trim", "Supports", "Foundation", "Steps", "Siding",
          "Eaves")
 PLAIN = ExteriorParams(foundation="NONE")
@@ -63,11 +64,12 @@ def outlines(layout: Layout, styles, switch: str | None = None) -> list:
 
 def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (),
                 rooms: list[BuildingParams] | None = None, around: Around = Around(),
-                exterior: ExteriorParams = PLAIN) -> dict[str, MeshData]:
+                exterior: ExteriorParams = PLAIN, problems: list | None = None
+                ) -> dict[str, MeshData]:
     """One mesh per part. Parts with nothing in them are left out.
 
     ``rooms`` has the settings of each of the layout's rooms, if they differ. ``exterior``
-    is for the whole building.
+    is for the whole building. ``problems`` collects the roofs whose slopes don't meet.
     """
     parts = {name: MeshData() for name in PARTS}
     styles = rooms or [params] * len(layout.rooms)
@@ -140,6 +142,8 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
             heights = _building_heights(layout)
         edges: list[RoofEdge] = []
         _roofs(parts["Roof"], layout, styles, heights, around.above, edges, outer)
+        if problems is not None:
+            problems += [edge for edge in edges if edge.failed]
         for edge in edges:
             add_eaves(parts["Eaves"], edge, exterior)
             add_gutters(parts["Eaves"], edge, exterior, lambda p: _spout_end(p, around, ground))
@@ -290,6 +294,52 @@ def _half_walls(layout: Layout):
         return -min((round(segment_position(middle, a, b)[1], 3), -half) for a, b, half in lines)[1]
 
     return half_wall
+
+
+def _wall_slopes(layout: Layout):
+    """Looks up the slope that was chosen for the roof above an edge between rooms."""
+    walls = [(*layout.plan.ends(w), w.slope) for w in layout.plan.walls]
+    if not any(slope for *_, slope in walls):
+        return lambda p, q: 0.0
+
+    def slope(p, q):
+        middle = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+        found = []
+        for a, b, angle in walls:
+            along, away = segment_position(middle, a, b)
+            if -1e-3 <= along <= math.dist(a, b) + 1e-3:
+                found.append((round(away, 3), -angle))
+        return -min(found)[1] if found else 0.0
+
+    return slope
+
+
+def roof_edges(layout: Layout, styles, above) -> list[RoofEdge]:
+    """The roofs of a storey, to look up what they are like above each wall."""
+    edges: list[RoofEdge] = []
+    _roofs(MeshData(), layout, styles, _building_heights(layout), above, edges)
+    return edges
+
+
+def pitch_above(edges: list[RoofEdge], layout: Layout, wall: int) -> float | None:
+    """How steep the roof above an outside wall is: 90 for a gable, None without a roof."""
+    outer = [s for s in (0, 1) if not layout.is_inside((wall, s))]
+    if len(outer) != 1:
+        return None
+    d = layout.direction((wall, outer[0]))
+    a, b = layout.plan.ends(layout.plan.walls[wall])
+    half = layout.plan.walls[wall].thickness / 2
+    p = ((a[0] + b[0]) / 2 - d[1] * half, (a[1] + b[1]) / 2 + d[0] * half)
+    for roof in edges:
+        n = len(roof.wall)
+        for k in range(n):
+            q, r = roof.wall[k], roof.wall[(k + 1) % n]
+            if math.dist(q, r) < 1e-4:
+                continue
+            along, away = segment_position(p, q, r)
+            if away < 0.01 and -1e-3 <= along <= math.dist(q, r) + 1e-3:
+                return roof.pitches[k]
+    return None
 
 
 def _underside(mesh: MeshData, layout: Layout, styles, base: float, around: Around):
@@ -632,16 +682,18 @@ def _roofs(mesh: MeshData, layout: Layout, styles, heights, above, edges=None, o
                 heights[rooms[room].component], style.roof_material)
 
     half_wall = _half_walls(layout)
+    slope_of = _wall_slopes(layout)
     for key, shapes in combine([[r.centre for r in rooms], above], kind).items():
-        style = BuildingParams(roof=key[0], roof_pitch=key[1], roof_overhang=key[2],
+        style = BuildingParams(roof=key[0], roof_pitch=key[1] or 45.0, roof_overhang=key[2],
                                roof_thickness=key[3], roof_material=key[5])
         for shape in shapes:
             for hole in shape.holes:
                 shape = joined(shape, hole)
             points = shape.points
-            wall, over, upright = [], [], set()
+            wall, over, upright, angles = [], [], set(), []
             for i, beside in enumerate(shape.beside):
                 p, q = points[i], points[(i + 1) % len(points)]
+                angles.append(slope_of(p, q) if beside == (None, None) else 0.0)
                 if beside is None or beside[1] is not None:
                     upright.add(i)
                     wall.append(0.0)
@@ -653,7 +705,7 @@ def _roofs(mesh: MeshData, layout: Layout, styles, heights, above, edges=None, o
                     wall.append(half_wall(p, q))
                     over.append(key[2] if beside[0] is None else 0.0)
             made = add_roof(mesh, points, wall, over, upright, key[4], style, bool(shape.holes),
-                            outer)
+                            outer, angles=angles)
             if edges is not None:
                 edges.append(made)
 
@@ -674,46 +726,76 @@ def joined(shape, hole):
     )
 
 
-def roof_shape(points, wall, over, upright, params: BuildingParams, holed: bool):
+def roof_shape(points, wall, over, upright, params: BuildingParams, holed: bool, angles=None):
     """The outline above the walls, the roof's edge, the wall below each of its pieces, its
-    upright edges and its slopes.
+    upright edges, how far it reaches over those, how steep each piece is, and its slopes.
 
-    A flat roof has no slopes.
+    ``angles`` has the slope above each wall in degrees: 90 for a gable, 0 for what the roof
+    has on its own. With slopes above some walls, a flat roof is upright above the others, or
+    slopes there too if it can't close otherwise. A flat roof has no slopes.
     """
+    angles = angles or [0.0] * len(points)
     ways = 1.0
     for _ in range(8):  # Less overhang where the edge would run into itself.
         outline, edge, numbers = spread(points, wall, [w + o * ways for w, o in zip(wall, over)])
         if holed or not any(over) or is_simple(edge):
             break
         ways /= 2
-    flat = (outline, edge, numbers, set(), None)
-    if params.roof == "FLAT":
+    flat = (outline, edge, numbers, set(), {}, [0.0] * len(edge), None)
+    sloping = [angle for angle in angles if 0 < angle < GABLE]
+    if params.roof != "FLAT":
+        options = [[angle or params.roof_pitch for angle in angles]]
+        if any(angles):  # If those don't meet, do without the chosen ones.
+            options.append([params.roof_pitch] * len(angles))
+    elif sloping:
+        options = [[angle or other for angle in angles] for other in (GABLE, sloping[0])]
+    else:
         return flat
-    for extra in (0.0, 0.004, 0.011, 0.023):  # A hair more can get past a tricky curve.
-        reach = [w + o * ways + (extra if o or not upright else 0.0) for w, o in zip(wall, over)]
-        edge = spread(points, wall, reach)[1]
-        ends = {k for k, i in enumerate(numbers) if i is None or i in upright}
-        if params.roof == "GABLE":
-            free = {k for k, i in enumerate(numbers) if i is not None and over[i]}
-            free = free or set(range(len(numbers)))
-            ends |= {k for k in gable_edges(edge) if k in free}
-        try:
-            slopes = roof_slopes(edge, ends)
-        except (ValueError, ZeroDivisionError):
-            continue
-        found = sum(area([c[:2] for c in corners]) for _, corners in slopes)
-        if abs(found - area(edge)) < 0.01 * area(edge):
-            return outline, edge, numbers, ends, slopes
+    over = [o * ways for o in over]
+    for chosen in options:
+        for extra in (0.0, 0.004, 0.011, 0.023):  # A hair more can get past a tricky curve.
+            found = _roof_shape(points, wall, over, upright, params, angles, chosen, extra)
+            if found:
+                return found
     return flat
 
 
+def _roof_shape(points, wall, over, upright, params: BuildingParams, angles, chosen, extra):
+    """The same for the slopes in ``chosen``, or None if they don't meet."""
+    reach = [w + o + (extra if o or not upright else 0.0) for w, o in zip(wall, over)]
+    gabled = {i for i, angle in enumerate(chosen) if angle >= GABLE}
+    gabled |= {i for i in upright if over[i]}
+    if params.roof == "GABLE":
+        _, edge, starts = spread(points, wall, reach)
+        free = {i for i in starts if i is not None and over[i]} or set(range(len(points)))
+        gabled |= {i for i in {starts[k] for k in gable_edges(edge)} & free
+                  if not angles[i] or chosen[i] != angles[i]}
+    # A gable stands on its wall, and the roof reaches over it.
+    reach = [wall[i] if i in gabled else r for i, r in enumerate(reach)]
+    outline, edge, numbers = spread(points, wall, reach)
+    ends = {k for k, i in enumerate(numbers) if i is None or i in upright or i in gabled}
+    pitches = [GABLE if k in ends else chosen[i] for k, i in enumerate(numbers)]
+    steep = math.tan(math.radians(params.roof_pitch))
+    speeds = [steep / math.tan(math.radians(pitch)) for pitch in pitches]
+    try:
+        slopes = roof_slopes(edge, ends, speeds)
+    except (ValueError, ZeroDivisionError):
+        return None
+    found = sum(area([c[:2] for c in corners]) for _, corners in slopes)
+    if abs(found - area(edge)) > 0.01 * area(edge):
+        return None
+    rakes = {k: over[i] for k, i in enumerate(numbers) if i in gabled and over[i]}
+    return outline, edge, numbers, ends, rakes, pitches, slopes
+
+
 def add_roof(mesh: MeshData, points, wall, over, upright, z: float, params: BuildingParams,
-             holed: bool = False, gable: str = WALL, hidden=()) -> RoofEdge:
+             holed: bool = False, gable: str = WALL, hidden=(), angles=None) -> RoofEdge:
     """A closed roof, except above the rooms, where the ceiling hides it.
 
     The edges in ``hidden`` are inside something else and get no rim.
     """
-    outline, edge, numbers, ends, slopes = roof_shape(points, wall, over, upright, params, holed)
+    outline, edge, numbers, ends, rakes, pitches, slopes = roof_shape(
+        points, wall, over, upright, params, holed, angles)
     material = choice(ROOF, params.roof_material)
     top = z + params.roof_thickness
     n = len(edge)
@@ -725,22 +807,56 @@ def add_roof(mesh: MeshData, points, wall, over, upright, z: float, params: Buil
         if math.dist(a, b) < 1e-5 or numbers[i] in hidden:
             continue
         outward = (b[1] - a[1], a[0] - b[0], 0.0)
-        mesh.face([(*a, z), (*b, z), (*b, top), (*a, top)], outward, TRIM)
+        mesh.face([(*a, z), (*b, z), (*b, top), (*a, top)], outward,
+                  gable if i in rakes else TRIM)
         corners = [a, b, outline[j], outline[i]]
         corners = [c for k, c in enumerate(corners) if math.dist(c, corners[k - 1]) > 1e-5]
         if len(corners) > 2 and abs(area(corners)) > 1e-6:
             mesh.face([(*p, z) for p in corners], DOWN, TRIM, rim)
+    failed = any(i is not None and angles[i] and pitches[k] not in (angles[i], GABLE)
+                 for k, i in enumerate(numbers)) if angles else False
     if slopes is None:
         for piece in convex_pieces(edge) if holed else [edge]:
             mesh.face([(*p, top) for p in piece], UP, material)
-        return RoofEdge(outline, edge, free, set(), z, top, [], 0.0, material)
+        return RoofEdge(outline, edge, free, set(), z, top, [], 0.0, material,
+                        pitches=pitches, failed=failed or params.roof != "FLAT")
     slope = math.tan(math.radians(params.roof_pitch))
     for i, corners in slopes:
         a, b = edge[i], edge[(i + 1) % n]
         outward = (b[1] - a[1], a[0] - b[0], 0.0) if i in ends else UP
         points = [(x, y, top + h * slope) for x, y, h in corners]
         mesh.face(points, outward, gable if i in ends else material)
-    return RoofEdge(outline, edge, free, ends, z, top, slopes, slope, material)
+        if i in rakes:
+            _rake(mesh, points, outward, rakes[i], params.roof_thickness, material)
+    return RoofEdge(outline, edge, free, ends, z, top, slopes, slope, material, rakes, pitches,
+                    failed)
+
+
+def _rake(mesh: MeshData, gable, outward, reach: float, thickness: float, material: str):
+    """The part of a roof that hangs over a gable, along its slopes."""
+    size = math.hypot(*outward)
+    out = (outward[0] / size * reach, outward[1] / size * reach)
+    foot = min(p[2] for p in gable)
+    slopes = [(p, q) for p, q in zip(gable, gable[1:] + gable[:1])
+              if math.dist(p[:2], q[:2]) > 1e-4 and max(p[2], q[2]) > foot + 1e-4]
+    ends = [p for pair in slopes for p in pair]
+
+    def at(p, away, drop):
+        return (p[0] + out[0] * away, p[1] + out[1] * away, p[2] - thickness * drop)
+
+    for p, q in slopes:
+        along = math.dist(p[:2], q[:2])
+        rise = (q[2] - p[2]) / along
+        d = ((q[0] - p[0]) / along, (q[1] - p[1]) / along)
+        up = (-d[0] * rise, -d[1] * rise, 1.0)
+        for drop, normal, kind in ((0, up, material), (1, tuple(-c for c in up), TRIM)):
+            mesh.face([at(p, 0, drop), at(q, 0, drop), at(q, 1, drop), at(p, 1, drop)],
+                      normal, kind)
+        mesh.face([at(p, 1, 0), at(q, 1, 0), at(q, 1, 1), at(p, 1, 1)], outward, TRIM)
+        for end, sign in ((p, -1), (q, 1)):
+            if ends.count(end) == 1:
+                mesh.face([at(end, 0, 0), at(end, 1, 0), at(end, 1, 1), at(end, 0, 1)],
+                          (d[0] * sign, d[1] * sign, 0.0), TRIM)
 
 
 # Trim. A profile is a list of (distance from the wall, height) points, from the top

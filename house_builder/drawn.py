@@ -18,6 +18,7 @@ from . import opening_objects as openings
 from . import room_records, stair_objects
 from .building import (
     Around, base_level, build_collision, build_parts, footprint, ground_level, outlines,
+    pitch_above, roof_edges,
 )
 from .building_params import WallSettings
 from .exterior_params import ExteriorParams
@@ -35,11 +36,12 @@ from .storeys import (  # noqa: F401
 )
 
 PART_KEY = "house_builder_part"
-HEIGHT, THICKNESS = "wall_height", "wall_thickness"
+HEIGHT, THICKNESS, SLOPE = "wall_height", "wall_thickness", "wall_slope"
 CURVE = "curve_radius"  # Stored on the plan's points. 0 is a sharp corner.
 UPPER_FLOOR = 0.3  # Thickness of the floor between two storeys, to start with.
 CHIMNEY = "Chimney"  # Made after all storeys, because it goes up through their roofs.
 COVERS = (*ON_ROOF, CHIMNEY)  # What hides the rooms from above.
+ROOF_FAILED = "house_builder_roof_failed"  # Whether slopes don't meet, so it is flat.
 ROOM = "room"  # Stored on the faces of parts: the room's place in the list, from 1.
 
 _open: set[str] = set()  # Buildings without their top, while a tool is at work.
@@ -175,9 +177,9 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
 
     Edges that were added by hand have no size yet and get the default one.
     """
-    def wall(a, b, height, thickness):
+    def wall(a, b, height, thickness, slope):
         return Wall(a, b, height if height > 0 else defaults.wall_height,
-                    thickness if thickness > 0 else defaults.wall_thickness)
+                    thickness if thickness > 0 else defaults.wall_thickness, slope)
 
     mesh = obj.data
     if obj.mode == "EDIT":
@@ -188,9 +190,10 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
         radii = [v[radius] for v in bm.verts] if radius else []
         height = bm.edges.layers.float.get(HEIGHT)
         thickness = bm.edges.layers.float.get(THICKNESS)
+        slope = bm.edges.layers.float.get(SLOPE)
         walls = [
             wall(e.verts[0].index, e.verts[1].index, e[height] if height else 0,
-                 e[thickness] if thickness else 0)
+                 e[thickness] if thickness else 0, e[slope] if slope else 0.0)
             for e in bm.edges
         ]
     else:
@@ -198,13 +201,13 @@ def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
         radius = mesh.attributes.get(CURVE)
         radii = [d.value for d in radius.data] if radius else []
         sizes = []
-        for key in (HEIGHT, THICKNESS):
+        for key in (HEIGHT, THICKNESS, SLOPE):
             attribute = mesh.attributes.get(key)
             values = [0.0] * len(mesh.edges)
             if attribute:
                 attribute.data.foreach_get("value", values)
             sizes.append([round(v, 5) for v in values])  # Undo single precision.
-        walls = [wall(*e.vertices, h, t) for e, h, t in zip(mesh.edges, *sizes)]
+        walls = [wall(*e.vertices, *size) for e, *size in zip(mesh.edges, *sizes)]
     plan = Plan.from_walls(points, walls, {i: round(r, 5) for i, r in enumerate(radii) if r > 0})
     plan.curve_steps = obj.house_builder.curve_steps
     return plan
@@ -215,7 +218,8 @@ def write_plan(obj, plan: Plan) -> None:
     mesh.clear_geometry()
     mesh.from_pydata([(*p, 0.0) for p in plan.points], [(w.a, w.b) for w in plan.walls], [])
     for key, values in ((HEIGHT, [w.height for w in plan.walls]),
-                        (THICKNESS, [w.thickness for w in plan.walls])):
+                        (THICKNESS, [w.thickness for w in plan.walls]),
+                        (SLOPE, [w.slope for w in plan.walls])):
         attribute = mesh.attributes.get(key) or mesh.attributes.new(key, "FLOAT", "EDGE")
         attribute.data.foreach_set("value", values)
     radius = mesh.attributes.get(CURVE) or mesh.attributes.new(CURVE, "FLOAT", "POINT")
@@ -371,6 +375,18 @@ def _outlines(collection, switch=None) -> list:
     return outlines(layout, styles, switch)
 
 
+def roof_above(collection, wall: int) -> tuple[float | None, str]:
+    """How steep the roof above an outside wall is, or None, and the kind of roof."""
+    source = plan_object(collection)
+    settings = source.house_builder
+    layout = Layout(read_plan(source))
+    styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
+    edges = roof_edges(layout, styles, _around(collection).above)
+    inner = next((layout.loop_of[(wall, s)] for s in (0, 1) if layout.is_inside((wall, s))), None)
+    kind = next((s.roof for r, s in zip(layout.rooms, styles) if r is inner), "NONE")
+    return pitch_above(edges, layout, wall), kind
+
+
 def _footprint(collection) -> list:
     try:
         return footprint(Layout(read_plan(plan_object(collection))))
@@ -441,7 +457,9 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False) -> None:
     fixtures.place_steps(collection, site)
     around.porches = [outline for _, outline, _ in porches]
     around.steps = [point for point, _ in site.steps]
-    parts = build_parts(layout, params, cuts, styles, around, exterior)
+    problems = []
+    parts = build_parts(layout, params, cuts, styles, around, exterior, problems)
+    source[ROOF_FAILED] = bool(problems)
     for obj, outline, chosen in porches:
         made = porch_parts(outline, chosen, site)
         fixtures.dress(obj, made.pop("Deck"), params.texture_size)
