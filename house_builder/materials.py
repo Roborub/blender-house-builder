@@ -12,6 +12,7 @@ WALL, PLASTER, FLOOR, CEILING, ROOF = "ExteriorWall", "Wall", "Floor", "Ceiling"
 TRIM, DOOR, WINDOW, GLASS, METAL = "Trim", "Door", "Window", "Glass", "Metal"
 PILLAR, FOUNDATION, DECK, STEPS = "Pillar", "Foundation", "Deck", "Steps"
 FIREPLACE, CHIMNEY, SOOT, SHUTTER = "Fireplace", "Chimney", "Soot", "Shutter"
+STRIP = "GableStrip"
 
 # Base colour, roughness, opacity.
 LOOKS = {
@@ -26,6 +27,7 @@ LOOKS = {
     SHUTTER: ((0.09, 0.16, 0.2), 0.6, 1.0),
     GLASS: ((0.35, 0.55, 0.65), 0.05, 0.3),
     METAL: ((0.35, 0.3, 0.2), 0.3, 1.0),
+    STRIP: ((0.03, 0.032, 0.036), 0.4, 1.0),
     PILLAR: ((0.78, 0.77, 0.73), 0.6, 1.0),
     FOUNDATION: ((0.42, 0.41, 0.39), 0.9, 1.0),
     DECK: ((0.34, 0.24, 0.16), 0.8, 1.0),

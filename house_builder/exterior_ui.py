@@ -113,6 +113,7 @@ def draw_house(layout, s) -> None:
     _column(layout, s, "eaves", *(("eaves_spacing",) if spaced else ()))
     _column(layout, s, "gutters", *(("downspouts",) if s.gutters else ()))
     _column(layout, s, "ridge_vent", "gable_vent")
+    _column(layout, s, "gable_strips", *(("strip_depth",) if s.gable_strips else ()))
 
 
 def draw_porch(layout, s, upstairs: bool) -> None:

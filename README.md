@@ -299,6 +299,7 @@ Below the buttons are the settings of the whole house:
 - **Siding**: lap, shiplap, board and batten or logs, built around the openings, with corner
   boards.
 - **Eaves**: plain, rafter tails, brackets, cornice or dentils, and gutters with downspouts.
+- **Metal Strips**: a narrow dark metal roof on the wall below every front gable.
 - **Ridge Vent** and **Gable Vents**.
 
 Windows can have **Shutters**, in **Doors and Windows**.
@@ -316,7 +317,7 @@ In Blender's own lists and in exported files their names begin with `homebuilder
 All of this is in a sidebar tab of its own, **House Materials**:
 
 - **Rooms**: the materials of one room, or of all.
-- **Outside**: the outside walls, trim, gutters and foundation.
+- **Outside**: the outside walls, trim, gutters, metal strips and foundation.
 - **Doors, Stairs, Porches…**: those of the selected one, or of the next ones you place.
 - **All Materials**: rename and recolour them.
 

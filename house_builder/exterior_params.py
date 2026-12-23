@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .materials import (
-    CHIMNEY, DECK, FIREPLACE, FOUNDATION, GLASS, METAL, PILLAR, ROOF, STEPS, TRIM, WINDOW,
+    CHIMNEY, DECK, FIREPLACE, FOUNDATION, GLASS, METAL, PILLAR, ROOF, STEPS, STRIP, TRIM,
+    WINDOW,
 )
 from .opening_params import DESIGNS
 from .params import material_setting, setting
@@ -128,6 +129,13 @@ class ExteriorParams:
     downspouts: bool = _switch(True, "Downspouts", "Pipes from the gutters to the ground")
     ridge_vent: bool = _switch(False, "Ridge Vent", "A vent along the top of the roof")
     gable_vent: bool = _switch(False, "Gable Vents", "A vent with slats in every gable")
+    gable_strips: bool = _switch(
+        True, "Metal Strips", "A narrow metal roof on the wall below every front gable"
+    )
+    strip_depth: float = setting(
+        0.35, "Depth", "How far the metal strips stick out from the wall", 0.1, 1.0
+    )
+    strip_material: str = material_setting(STRIP, "Metal Strips")
 
 
 @dataclass(frozen=True)

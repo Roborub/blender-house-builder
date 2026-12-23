@@ -187,6 +187,8 @@ class HOUSE_PT_outside_materials(MaterialPanel, bpy.types.Panel):
         draw_material(layout, exterior, "trim_material")
         if exterior.gutters:
             draw_material(layout, exterior, "gutter_material")
+        if exterior.gable_strips:
+            draw_material(layout, exterior, "strip_material")
         if exterior.foundation != "NONE":
             draw_material(layout, exterior, "foundation_material")
 

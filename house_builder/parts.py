@@ -5,14 +5,16 @@ With only the first material of every kind, no object needs more than one.
 
 from __future__ import annotations
 
-from .materials import CEILING, FLOOR, METAL, PLASTER, ROOF, TRIM, WALL, kind_of
+from .materials import CEILING, FLOOR, METAL, PLASTER, ROOF, STRIP, TRIM, WALL, kind_of
 from .meshdata import MeshData
 
 OBJECTS = (
     "Walls", "ExteriorWalls", "Floor", "Ceiling", "Roof", "RoofTrim", "Gables", "Dormers", "Trim",
-    "ExteriorTrim", "Supports", "Foundation", "Steps", "Siding", "Gutters", "Railings",
+    "ExteriorTrim", "Supports", "Foundation", "Steps", "Siding", "Gutters", "GableStrips",
+    "Railings",
 )
-ON_ROOF = ("Ceiling", "Roof", "RoofTrim", "Gables", "Dormers", "Gutters")  # Hides the rooms.
+ON_ROOF = ("Ceiling", "Roof", "RoofTrim", "Gables", "Dormers", "Gutters",
+           "GableStrips")  # Hides the rooms.
 
 # Where the faces of a part go, by their kind of material. The others stay.
 _MOVES = {
@@ -24,7 +26,8 @@ _MOVES = {
     "Supports": {WALL: "ExteriorWalls"},
     "Foundation": {TRIM: "ExteriorTrim"},
     "Siding": {TRIM: "ExteriorTrim"},
-    "Eaves": {TRIM: "RoofTrim", ROOF: "Roof", METAL: "Gutters", WALL: "Gables"},
+    "Eaves": {TRIM: "RoofTrim", ROOF: "Roof", METAL: "Gutters", WALL: "Gables",
+              STRIP: "GableStrips"},
 }
 
 
