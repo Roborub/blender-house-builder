@@ -401,9 +401,9 @@ named after the room, such as `Building_Kitchen_Walls`. A game can then hide roo
 of sight. It is still one file. The outside walls and the roof stay whole. A wall between two
 rooms is split into its two sides.
 
-Walls and floors have convex collision with gaps for the doors and stairs. Windows stay solid.
+Walls, floors, ceilings and roofs have convex collision with gaps for the doors and stairs. Windows stay solid.
 Stairs and steps have a ramp for each flight, and pillars are blocks. The foundation, porches,
-fireplaces and chimneys have collision too. The doors, roof, ceiling, dormers and vents have none. Each door is its own mesh with its origin on the
+fireplaces and chimneys have collision too. The doors and roof vents have none. Each door is its own mesh with its origin on the
 hinge, so a game can swing it open.
 
 Meshes are unwrapped on their own, with two UV maps. `UVMap` is a box projection for tiling
