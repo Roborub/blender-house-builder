@@ -18,6 +18,7 @@ from house_builder.export import export_building  # noqa: E402
 from house_builder.meshes import with_role  # noqa: E402
 from house_builder.opening_params import DOOR, WINDOW  # noqa: E402
 from house_builder.plan import Layout  # noqa: E402
+from house_builder.storeys import show_up_to  # noqa: E402
 from house_builder.wall_edit import move_wall  # noqa: E402
 from test_drawn import add, addon, building, parts, world_box  # noqa: E402, F401
 from test_plan import SQUARE, draw  # noqa: E402
@@ -338,8 +339,9 @@ def test_unity_gets_groups_and_one_collision(building, tmp_path):  # noqa: F811
     bpy.context.view_layer.update()
     hulls = [o for s in (building, upper) for o in with_role(s, "COLLISION")]
     faces = sum(len(p.vertices) - 2 for o in hulls for p in o.data.polygons)
-    low, tall = ([pick(world_box(o)[i] for o in hulls) for i in axes]
-                 for pick, axes in ((min, (0, 1, 2)), (max, (3, 4, 5))))
+    # Hidden objects have no matrix_world to trust, but the plans that they hang from do.
+    corners = [o.parent.matrix_world @ o.matrix_basis @ v.co for o in hulls for v in o.data.vertices]
+    low, tall = ([pick(p[i] for p in corners) for i in range(3)] for pick in (min, max))
     shift = (*source.matrix_world.translation.xy, -0.45) * 2
     boxes = {o.name: [v - s for v, s in zip(world_box(o), shift)]
              for o in (door, window, high, *door.children)}
@@ -367,6 +369,29 @@ def test_unity_gets_groups_and_one_collision(building, tmp_path):  # noqa: F811
             f"Building_{room}_{part}" for part in ("Walls", "Floor", "Ceiling", "Trim")}
     for obj in bpy.data.objects:  # Nothing arrives turned or scaled, except what stands turned.
         assert tuple(obj.matrix_world.to_scale()) == pytest.approx((1, 1, 1), abs=1e-4), obj.name
+
+
+@pytest.mark.parametrize("engine", ["UNITY", "UNREAL"])
+@pytest.mark.parametrize("upper_shown", [True, False])
+def test_collision_of_every_floor_is_at_its_height(  # noqa: F811
+        building, tmp_path, engine, upper_shown):
+    upper = add_storey(building)
+    level = plan_object(upper).location.z
+    assert level > 2
+    show_up_to(building, upper_shown)
+    bpy.context.view_layer.update()
+    # Hidden objects have no matrix_world to trust, so the heights come from their meshes.
+    tops = [max(v.co.z for o in with_role(s, "COLLISION") for v in o.data.vertices)
+            for s in (building, upper)]
+    raised = plan_object(building).house_builder_exterior.foundation_height
+
+    found = load(export_building(building, tmp_path, engine))
+    marks = ("_Collision", "UCX_")
+    heights = [(o.matrix_world @ v.co).z for name, o in found.items()
+               if any(m in name for m in marks) for v in o.data.vertices]
+    assert min(heights) == pytest.approx(0, abs=1e-3)
+    assert max(heights) == pytest.approx(raised + max(tops[0], level + tops[1]), abs=1e-3)
+    assert max(heights) > level + 2
 
 
 def test_unity_import_script(building, tmp_path):  # noqa: F811

@@ -122,13 +122,14 @@ def _unity_groups(stack, split, frames, leaves, hulls):
 
 
 def _joined(name: str, plan, objects):
-    """One mesh of many, as seen from the plan."""
-    bpy.context.view_layer.update()
-    back = plan.matrix_world.inverted()
+    """One mesh of many, as seen from the plan.
+
+    Blender doesn't keep ``matrix_world`` up to date for hidden objects, which collision is.
+    """
     points, faces = [], []
     for obj in objects:
         first = len(points)
-        matrix = back @ obj.matrix_world
+        matrix = _from_plan(obj, plan)
         points += [matrix @ v.co for v in obj.data.vertices]
         faces += [[first + v for v in p.vertices] for p in obj.data.polygons]
     mesh = bpy.data.meshes.new(name)
