@@ -1,5 +1,6 @@
 import math
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 
@@ -84,14 +85,48 @@ def test_every_kind_is_clean(shape, left, build, railing):
 @pytest.mark.parametrize("shape, left", KINDS)
 def test_collision_is_convex_and_closed(shape, left, build):
     params = StairParams(shape=shape, turn_left=left, build=build)
-    pieces = stair_collision(params, RISE)
-    assert max(v[2] for p in pieces for v in p.vertices) <= RISE + 1e-6
+    bare = stair_collision(replace(params, railing="NONE"), RISE, SLAB)
+    assert max(v[2] for p in bare for v in p.vertices) <= RISE + 1e-6
+    pieces = stair_collision(params, RISE, SLAB)
+    assert len(pieces) > len(bare)
+    assert max(v[2] for p in pieces for v in p.vertices) == pytest.approx(
+        RISE + params.railing_height)
     for piece in pieces:
         edges = Counter(e for f in piece.faces for e in zip(f, f[1:] + f[:1]))
         assert all(edges[b, a] == 1 for a, b in edges)
         for i in range(len(piece.faces)):
             p, n = piece.points(i)[0], piece.normal(i)
             assert all(dot(sub(v, p), n) < 1e-6 for v in piece.vertices)
+
+
+@pytest.mark.parametrize("railing", ["BALUSTERS", "GLASS", "SOLID"])
+@pytest.mark.parametrize("shape, left", KINDS)
+def test_railings_are_solid(shape, left, railing):
+    """Every point of a handrail is inside of a piece."""
+    params = StairParams(shape=shape, turn_left=left, railing=railing)
+    pieces = stair_collision(params, RISE, SLAB)[
+        len(stair_collision(replace(params, railing="NONE"), RISE)):]
+    shown = Counter()
+    mesh = stair_mesh(params, RISE, SLAB)
+    bare = {tuple(round(c, 4) for c in v)
+            for v in stair_mesh(replace(params, railing="NONE"), RISE, SLAB).vertices}
+    for v in mesh.vertices:
+        if tuple(round(c, 4) for c in v) in bare or v[2] < 0.3:
+            continue
+        shown[any(all(dot(sub(v, p.points(i)[0]), p.normal(i)) < 0.045 for i in range(len(p.faces)))
+                  for p in pieces)] += 1
+    assert shown[True] > 20 and shown[False] <= (0 if shape != "SPIRAL" else 16)  # Its pole.
+
+
+def test_solid_railings_leave_the_way_free():
+    params = StairParams(width=1.25)
+    pieces = stair_collision(params, RISE, SLAB)
+    ramp, *fences = pieces
+    assert all(min(abs(v[0]) for v in f.vertices) > 0.5 for f in fences
+               if min(v[1] for v in f.vertices) > 0.5 and max(v[2] for v in f.vertices) < RISE)
+    walled = stair_collision(params, RISE, SLAB, lambda p: p[0] < -0.4, lambda p: p[0] < -0.4)
+    assert 1 < len(walled) < len(pieces)
+    assert len(stair_collision(replace(params, railing_top=False), RISE, SLAB)) < len(pieces)
 
 
 def test_railings_skip_walls():

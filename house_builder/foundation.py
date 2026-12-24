@@ -12,7 +12,7 @@ from .regions import Shape, combine, spread
 from .solids import UP, rectangle, square
 from .stair_params import StairParams
 from .stairs import layout as stair_layout
-from .stairs import side_railing, solid_steps, stair_collision
+from .stairs import railing, side_runs, solid_steps, stair_collision
 from .supports import pillar_rows
 
 PIER = 0.35
@@ -105,7 +105,8 @@ def steps_mesh(params: StepParams, drop: float) -> MeshData:
         mesh.materials = [material] * len(mesh.materials)
         if params.railing != "NONE":
             for side in ("left", "right"):
-                side_railing(mesh, flight, stairs, side, lambda p: False)
+                for run in side_runs(flight, stairs, side, lambda p: False):
+                    railing(mesh, run, stairs)
             mesh.paint({FLOOR: TRIM})  # Handrails.
         mesh.move((0.0, -steps_reach(params, drop), -drop))
     if params.landing > 0 and drop > SMALLEST_STEP:

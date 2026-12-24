@@ -402,7 +402,7 @@ of sight. It is still one file. The outside walls and the roof stay whole. A wal
 rooms is split into its two sides.
 
 Walls, floors, ceilings and roofs have convex collision with gaps for the doors and stairs. Windows stay solid.
-Stairs and steps have a ramp for each flight, and pillars are blocks. The foundation, porches,
+Stairs and steps have a ramp for each flight, railings are closed, and pillars are blocks. The foundation, porches,
 fireplaces and chimneys have collision too. The doors and roof vents have none. Each door is its own mesh with its origin on the
 hinge, so a game can swing it open.
 

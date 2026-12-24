@@ -224,7 +224,8 @@ def test_steps(railing, landing):
     assert heights(mesh)[0] == pytest.approx(-0.6)
     # Three steps, and the porch itself is the fourth.
     assert min(v[1] for v in mesh.vertices) == pytest.approx(-landing - 0.9, abs=0.31)
-    assert steps_collision(params, 0.6)
+    top = max(v[2] for piece in steps_collision(params, 0.6) for v in piece.vertices)
+    assert top == pytest.approx(0.0 if railing == "NONE" else params.railing_height, abs=1e-6)
 
 
 @pytest.mark.parametrize("shape", [v[0] for v in VENTS])

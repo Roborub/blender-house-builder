@@ -524,7 +524,9 @@ def test_stairs_open_the_floor_above(building, tmp_path):
     rebuild(first)
     assert floor_faces() > before and len(parts(first)["Ceiling"].data.polygons) > 1
     assert world_size(stairs)[2] == pytest.approx(3 + 0.95)
-    assert len(with_role(first, "COLLISION_STAIRS")) == 1
+    hulls = with_role(first, "COLLISION_STAIRS")
+    assert len(hulls) == 10  # A ramp, three pieces of railing on each side and three above.
+    assert max(v.co.z for o in hulls for v in o.data.vertices) == pytest.approx(3 + 0.95)
 
     # Higher walls make them longer.
     plan = read_plan(source)
