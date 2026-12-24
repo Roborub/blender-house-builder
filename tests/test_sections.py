@@ -283,6 +283,18 @@ def test_walls_and_ceilings_end_at_a_roof_that_comes_down():
     assert min(max(v[2] for v in piece.vertices) for piece in walls) < front + 0.01
 
 
+def test_building_again_adds_nothing_where_a_roof_comes_down():
+    layout, params, _ = lowered_side()
+    first, second, painted = (
+        build_parts(layout, replace(params, outside_material=name), [],
+                    exterior=ExteriorParams(siding="LAP")) for name in ("Red", "Red", "Blue"))
+    for name, mesh in first.items():
+        assert mesh.faces == second[name].faces and mesh.faces == painted[name].faces, name
+    assert first["Siding"].materials == second["Siding"].materials
+    assert "ExteriorWall/Blue" in painted["Siding"].materials
+    assert "ExteriorWall/Red" not in painted["Siding"].materials
+
+
 def test_windows_do_not_fit_through_a_roof_that_comes_down():
     window = OpeningParams(kind="WINDOW", width=1.0, height=1.2, bottom=0.9)
     low, high = Opening(window, (7, 0), (0, -1)), Opening(window, (7, 9), (0, 1))
