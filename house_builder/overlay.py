@@ -12,7 +12,8 @@ from mathutils.geometry import tessellate_polygon
 
 from .dimensions import GAP, plan_lines, text_lines
 from . import room_records
-from .drawn import all_plans, find_building, plan_object, read_plan
+from .drawn import all_plans, find_building, plan_key, plan_object, read_plan
+from .opening_mesh import Region
 from .plan import Layout
 from .storeys import storeys
 
@@ -27,13 +28,21 @@ _handle = None
 _cache: dict = {}
 
 
+def line_batch(points):
+    """Pairs of 3D points, ready to be drawn as lines again and again."""
+    shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+    return batch_for_shader(shader, "LINES", {"pos": points})
+
+
 def draw_lines(points, color, width=1.5, through=0.25):
     """Draw pairs of 3D points as lines, faint where something is in front of them."""
-    if not points:
-        return
+    if points:
+        draw_batch(line_batch(points), color, width, through)
+
+
+def draw_batch(batch, color, width=1.5, through=0.25):
     region = bpy.context.region
     shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
-    batch = batch_for_shader(shader, "LINES", {"pos": points})
     gpu.state.blend_set("ALPHA")
     shader.bind()
     shader.uniform_float("viewportSize", (region.width, region.height))
@@ -46,6 +55,57 @@ def draw_lines(points, color, width=1.5, through=0.25):
     batch.draw(shader)
     gpu.state.depth_test_set("NONE")
     gpu.state.blend_set("NONE")
+
+
+def draw_points(points, color, pixels):
+    """Draw squares of a fixed size on the screen, in front of everything."""
+    region, view = bpy.context.region, bpy.context.region_data
+    if not points or not view:
+        return
+    right = view.view_matrix.inverted().to_3x3() @ Vector((1, 0, 0))
+    away = view.perspective_matrix[3]
+    size = pixels / (region.width * view.window_matrix[0][0])  # Half of it, where away is 1.
+    ends = []
+    for p in points:
+        far = away[0] * p[0] + away[1] * p[1] + away[2] * p[2] + away[3]
+        if far > 0:
+            ends += [Vector(p) - right * size * far, Vector(p) + right * size * far]
+    draw_lines(ends, color, pixels, through=1.0)
+
+
+def draw_faces(faces, color) -> None:
+    """Tint flat outlines of 3D points, in front of everything."""
+    points, corners = [], []
+    for face in faces:
+        corners += [[len(points) + i for i in three] for three in tessellate_polygon([face])]
+        points += face
+    if not corners:
+        return
+    shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+    batch = batch_for_shader(shader, "TRIS", {"pos": points}, indices=corners)
+    gpu.state.blend_set("ALPHA")
+    shader.bind()
+    shader.uniform_float("color", color)
+    batch.draw(shader)
+    gpu.state.blend_set("NONE")
+
+
+def opening_lines(matrix, layout, placed):
+    """The outline of a door or window on both sides of its wall."""
+    d = layout.direction((placed.wall, 0))
+    x, y = placed.point(layout.plan)
+    half = layout.plan.walls[placed.wall].thickness / 2 + 0.004
+    outline = Region.of(placed.params).outline()
+    lines = []
+    for away in (half, -half):
+        ring = [
+            matrix @ Vector((x + d[0] * u - d[1] * away, y + d[1] * u + d[0] * away,
+                             z + placed.z0))
+            for u, z in outline
+        ]
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            lines += [a, b]
+    return lines
 
 
 def draw_room(source, room, strength=0.3):
@@ -182,17 +242,17 @@ def _draw():
         if not obj.visible_get() or obj in others:  # Only the storey that is worked on.
             continue
         names.add(obj.name)
-        plan = read_plan(obj, settings.read())
-        matrix = obj.matrix_world
-        key = (repr(plan), repr(matrix), settings.text_size, is_imperial(context),
+        defaults, matrix = settings.read(), obj.matrix_world
+        key = (plan_key(obj, defaults), repr(matrix), settings.text_size, is_imperial(context),
                screen_right(matrix))
-        if _cache.get(obj.name, (None,))[0] != key:
+        if key[0] is None or _cache.get(obj.name, (None,))[0] != key:
             try:
-                lines = plan_lines(Layout(plan), key[2], key[3], key[4])
+                lines = plan_lines(Layout(read_plan(obj, defaults)), key[2], key[3], key[4])
             except ValueError:  # A wall that is too short, in the middle of an edit.
                 lines = []
-            _cache[obj.name] = (key, lift(matrix, lines))
-        draw_lines(_cache[obj.name][1], COLOR)
+            _cache[obj.name] = (key, line_batch(lift(matrix, lines)) if lines else None)
+        if _cache[obj.name][1]:
+            draw_batch(_cache[obj.name][1], COLOR)
     for name in set(_cache) - names:
         del _cache[name]
 

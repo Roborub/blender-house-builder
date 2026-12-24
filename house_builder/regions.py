@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from .plan import Point, area, contains, crossing, segment_position
 from .polygons import convex_pieces
@@ -31,7 +32,7 @@ def combine(layers, choose) -> dict:
     all of them. Areas for which it returns the same key are joined. With None, they are
     left out. Returns the shapes for each key.
     """
-    nodes, edges = _arrange([polygon for layer in layers for polygon in layer])
+    nodes, edges = _arrange(tuple(tuple(map(tuple, p)) for layer in layers for p in layer))
 
     boxes = [[(*map(min, zip(*polygon)), *map(max, zip(*polygon))) for polygon in layer]
              for layer in layers]
@@ -66,6 +67,7 @@ def combine(layers, choose) -> dict:
     return {key: _shapes(nodes, border) for key, border in borders.items()}
 
 
+@lru_cache(4096)  # Most of a house stays the same from one update to the next.
 def _arrange(polygons):
     """All corners, and all edges cut where they meet others."""
     nodes: list[Point] = []

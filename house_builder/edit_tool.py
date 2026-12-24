@@ -17,7 +17,7 @@ from .drawn import (
 from .openings import place
 from .front_mode import FRONT_KEYS, FrontMode
 from .guides import wall_span
-from .overlay import draw_guides, draw_lines, is_imperial
+from .overlay import draw_guides, draw_lines, is_imperial, opening_lines
 from .plan import Layout, Plan, segment_position
 from .section_mode import SectionMode
 from .section_shape import whole
@@ -61,6 +61,12 @@ MODES = (
 )
 SHAPING = {"SLOPE", "FRONT"}  # These change the roof.
 ROOFS = {*SHAPING, "SECTION"}
+
+
+def misfits(count: int) -> str:
+    if not count:
+        return ""
+    return f"{count} doors or windows don't fit" if count > 1 else "1 door or window doesn't fit"
 
 
 class HOUSE_OT_edit_walls(SectionMode, FrontMode, SlopeMode, ViewportTool, bpy.types.Operator):
@@ -208,7 +214,7 @@ class HOUSE_OT_edit_walls(SectionMode, FrontMode, SlopeMode, ViewportTool, bpy.t
         if found is None:
             return
         building, layout, wall, along, z, _side = found
-        self.building, self.plan = building.name, layout.source
+        self.building, self.plan = building.name, layout.source.copy()
         if wall >= layout.straight:
             self.corner = next(i for i, pieces in layout.curves.items() if wall in pieces)
             top = self.plan.walls[self.plan.bend(self.corner)[0]].height
@@ -318,6 +324,7 @@ class HOUSE_OT_edit_walls(SectionMode, FrontMode, SlopeMode, ViewportTool, bpy.t
             return
         self.history.append(before)
         self.last = building.name
+        self.note = ""
         self.wall = self.corner = self.spot = None
 
     # Moving
@@ -331,9 +338,10 @@ class HOUSE_OT_edit_walls(SectionMode, FrontMode, SlopeMode, ViewportTool, bpy.t
             "fixtures": fixtures.snapshot(building),
             "walls": [p.wall if p and p.wall < len(plan.walls) else None for p in placed],
             "edit": None,
+            "before": plan.flattened()[0],
         }
         self.pressed = (event.mouse_x, event.mouse_y)
-        self.typed = ""
+        self.typed = self.note = ""
         self.offset = 0.0
 
     def drag(self, context, event):
@@ -420,30 +428,21 @@ class HOUSE_OT_edit_walls(SectionMode, FrontMode, SlopeMode, ViewportTool, bpy.t
         return (axis.dot(gap) - slant * ray.dot(gap)) / (1 - slant * slant)
 
     def show(self, building, edit):
-        """Rebuild with a change that isn't finished yet."""
+        """Tell what a change would do. It is only drawn, and built when it is dropped, because
+        that takes too long to follow the mouse on a large house."""
+        self.message = self.note = ""
+        self.held["layout"], self.held["placed"] = None, []
         openings = [o for o, _ in self.held["openings"]]
-        moved = edit.carry(openings, self.held["walls"])
-        self.message = ""
-        source = plan_object(building)
-        present = objects.objects_of(building)
-        if len(present) != len(moved):  # Some went away with a wall that had no length.
-            objects.restore(building, source, self.held["openings"])
-            present = objects.objects_of(building)
-        for obj, opening in zip(present, moved):
-            objects.relocate(obj, opening)
-        fixtures.move_to(building, fixtures.carried(edit, self.held["fixtures"]))
         try:
-            rebuild(building, edit.result(), draft=True)
+            layout = Layout(edit.result())
         except ValueError as error:
             self.message = str(error)
             return
-        left = objects.objects_of(building)
-        blocked = len(moved) - len(left) + sum(bool(o[objects.PROBLEM_KEY]) for o in left)
-        if blocked:
-            self.note = f"{blocked} doors or windows don't fit" if blocked > 1 else (
-                "1 door or window doesn't fit")
-        else:
-            self.note = ""
+        # Those in a gable depend on the roof, so they are only checked when it is built.
+        placed = [p for p in place(layout, edit.carry(openings, self.held["walls"]))
+                  if p is None or p.z1 <= layout.plan.walls[p.wall].height]
+        self.held["layout"], self.held["placed"] = layout, [p for p in placed if p]
+        self.note = misfits(sum(p is None or bool(p.problem) for p in placed))
 
     def put_down(self):
         building = bpy.data.collections.get(self.building)
@@ -453,31 +452,46 @@ class HOUSE_OT_edit_walls(SectionMode, FrontMode, SlopeMode, ViewportTool, bpy.t
                 return  # Can't stay here.
             self.held = None
             return
-        self.history.append((building.name, self.old or self.plan, self.held["openings"], self.held["fixtures"]))
+        held, before = self.held, self.old or self.plan
+        try:
+            self.build(building, edit)
+        except ValueError as error:  # Nothing was built.
+            objects.restore(building, plan_object(building), held["openings"])
+            fixtures.restore(building, plan_object(building), held["fixtures"])
+            self.message = str(error)
+            return
+        self.history.append((building.name, before, held["openings"], held["fixtures"]))
         self.last = building.name
         if self.mode == "FRONT":
             self.keep_front()
-        number = self.held.get("section")
         self.held = self.pressed = None
-        self.typed = self.note = ""
+        self.typed = ""
         self.wall = self.corner = None
         self.clear_shape()
         self.plan = edit.result()
-        rebuild(building, self.plan)
-        if number is not None:
-            self.choose(building, number)
+        left = objects.objects_of(building)
+        self.note = misfits(len(held["openings"]) - len(left)
+                            + sum(bool(o[objects.PROBLEM_KEY]) for o in left))
+        if held.get("section") is not None:
+            self.choose(building, held["section"])
+
+    def build(self, building, edit):
+        """Make a change for real, with the doors, windows and porches that go along."""
+        if self.mode not in ROOFS:
+            moved = edit.carry([o for o, _ in self.held["openings"]], self.held["walls"])
+            for obj, opening in zip(objects.objects_of(building), moved):
+                if opening != objects.read(obj):
+                    objects.relocate(obj, opening)
+            fixtures.move_to(building, fixtures.carried(edit, self.held["fixtures"]))
+        rebuild(building, edit.result())
 
     def put_back(self):
         if not self.held:
             return
-        held, self.held = self.held, None
-        plan = self.old or self.plan
-        self.pressed = None
+        self.held = self.pressed = None
         self.typed = self.message = self.note = ""
         self.wall = self.corner = None
         self.clear_shape()
-        if held["edit"]:
-            self.restore(self.building, plan, held["openings"], held["fixtures"])
 
     note = ""
 
@@ -609,6 +623,8 @@ class HOUSE_OT_edit_walls(SectionMode, FrontMode, SlopeMode, ViewportTool, bpy.t
             else:
                 for index in walls:
                     outline(index, ends[index], color, size)
+        if self.held:
+            self.draw_change(matrix, color)
         if self.corner is not None and self.held and self.mode == "ROUND":
             return  # The curve itself shows the result.
         if self.corner is not None and self.corner in self.plan.curves and not self.held:
@@ -622,6 +638,24 @@ class HOUSE_OT_edit_walls(SectionMode, FrontMode, SlopeMode, ViewportTool, bpy.t
             point = ends[walls[0]][0 if wall.a == self.corner else 1]
             tallest = max((self.plan.walls[i] for i in walls), key=lambda w: w.height)
             self.draw_corner(draw, point, tallest, color)
+
+    def draw_change(self, matrix, color):
+        """All walls that a change moves, with their doors and windows."""
+        layout = self.held.get("layout")
+        if layout is None:
+            return
+        before = {frozenset(self.held["before"].ends(w)) for w in self.held["before"].walls}
+        lines = []
+        for i, wall in enumerate(layout.plan.walls):
+            ends = layout.plan.ends(wall)
+            if frozenset(ends) in before:
+                continue
+            lines += [matrix @ Vector((*p, z)) for p, z in box_lines(
+                *ends, wall.thickness, wall.height)]
+            for p in self.held["placed"]:
+                if p.wall == i:
+                    lines += opening_lines(matrix, layout, p)
+        draw_lines(lines, color, 1.5, through=0.6)
 
     @staticmethod
     def draw_corner(draw, point, wall, color):

@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 import math
+from array import array
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
+from hashlib import blake2b
 
 import bmesh
 import bpy
@@ -40,7 +42,7 @@ from .porch import Site, is_under_section, porch_collision, porch_parts
 from .properties import write_params
 from .section_shape import frames
 from .sections import level_of
-from .shape import all_sheets, has_shape, inner_point, with_own_roof, without_shape
+from .shape import all_sheets, has_shape, inner_point, sheets_of, with_own_roof, without_shape
 from .state import paused
 from .storeys import (  # noqa: F401
     STOREY_KEY, find_storey as find_building, ground, is_cut_open, neighbours, plan_object, storeys,
@@ -58,11 +60,13 @@ UPPER_FLOOR = 0.3  # Thickness of the floor between two storeys, to start with.
 CHIMNEY = "Chimney"  # Made after all storeys, because it goes up through their roofs.
 COVERS = (*ON_ROOF, CHIMNEY)  # What hides the rooms from above.
 ROOF_FAILED = "house_builder_roof_failed"  # Whether slopes don't meet, so it is flat.
+BUILT = "house_builder_built"  # What a storey was built from, see _all_of.
 ROOM = "room"  # Stored on the faces of parts: the room's place in the list, from 1.
 
+_plans: dict[str, tuple] = {}  # What read_plan found last for each plan object.
+_known: dict[str, "Known"] = {}  # What known found last for each storey.
 _shaped: dict[str, tuple] = {}  # What shaped_plan found last for each storey.
 _gables: dict[str, tuple] = {}  # What add_gables found last for each storey.
-_slopes: dict[str, tuple] = {}  # The same for slopes_above.
 _open: set[str] = set()  # Buildings without their top, while a tool is at work.
 _roofed: set[str] = set()  # Those with their roof, even if the storeys above are hidden.
 
@@ -202,11 +206,41 @@ def clear_away(collection) -> bool:
     return True
 
 
+def plan_key(obj, defaults: WallSettings = WallSettings()) -> tuple | None:
+    """All that read_plan reads, as it is stored, to tell whether it changed. None in Edit Mode."""
+    if obj.mode == "EDIT":
+        return None
+    mesh = obj.data
+    points = array("f", bytes(12 * len(mesh.vertices)))
+    mesh.vertices.foreach_get("co", points)
+    ends = array("i", bytes(8 * len(mesh.edges)))
+    mesh.edges.foreach_get("vertices", ends)
+    stored = [points.tobytes(), ends.tobytes()]
+    for name in (HEIGHT, THICKNESS, SLOPE, CURVE, TOP):
+        attribute = mesh.attributes.get(name)
+        values = array("f", bytes(4 * len(attribute.data) if attribute else 0))
+        if attribute:
+            attribute.data.foreach_get("value", values)
+        stored.append(values.tobytes())
+    stored += [obj.get(name, "[]") for name in (FOLDS, APART, FRONTS)]
+    return (*stored, section_records.stored(obj.house_builder), obj.house_builder.curve_steps,
+            defaults)
+
+
 def read_plan(obj, defaults: WallSettings = WallSettings()) -> Plan:
     """The walls of a plan object, including unfinished edits in Edit Mode.
 
     Edges that were added by hand have no size yet and get the default one.
     """
+    key = plan_key(obj, defaults)
+    if key is None:
+        return _read_plan(obj, defaults)
+    if _plans.get(obj.name, ("",))[0] != key:
+        _plans[obj.name] = key, _read_plan(obj, defaults)
+    return _plans[obj.name][1].copy()
+
+
+def _read_plan(obj, defaults: WallSettings) -> Plan:
     def wall(a, b, height, thickness, slope):
         return Wall(a, b, height if height > 0 else defaults.wall_height,
                     thickness if thickness > 0 else defaults.wall_thickness, slope)
@@ -280,35 +314,84 @@ def write_plan(obj, plan: Plan) -> None:
     mesh.update()
 
 
+@dataclass
+class Known:
+    """A storey as it is, for the tools to look at but not to change. ``found`` keeps what was
+    worked out from it, with the outlines of the storey above that it was for."""
+
+    key: tuple | None
+    layout: Layout
+    styles: list
+    found: dict = field(default_factory=dict)
+
+    def get(self, name: str, above, make):
+        if self.found.get(name, (None,))[0] != above or name not in self.found:
+            self.found[name] = above, make()
+        return self.found[name][1]
+
+
+def known(collection) -> Known:
+    """The layout of a storey and the settings of its rooms. Kept until either changes, because
+    the tools ask for it on every move of the mouse."""
+    source = plan_object(collection)
+    settings = source.house_builder
+    stored = plan_key(source)
+    params = settings.read()
+    key = stored and (stored, params, room_records.stored(settings))
+    last = _known.get(collection.name)
+    if key is None or last is None or last.key != key:
+        layout = Layout(read_plan(source))
+        styles = room_records.styles(settings, room_records.match(settings, layout), params)
+        last = _known[collection.name] = Known(key, layout, styles)
+    return last
+
+
 def layout_of(collection, plan: Plan | None = None) -> Layout:
     """The layout of a storey, with the gables that windows can go in."""
-    source = plan_object(collection)
-    layout = Layout(read_plan(source) if plan is None else plan)
-    settings = source.house_builder
+    if plan is None:
+        here, above = known(collection), _above(collection)
+        here.layout.gables, here.layout.lids = here.get(
+            "gables", above, lambda: _gables_of(here.layout, here.styles, above))
+        return here.layout
+    settings = plan_object(collection).house_builder
+    layout = Layout(plan)
     styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
     add_gables(collection, layout, styles)
     return layout
 
 
 def slopes_above(collection) -> tuple:
-    """The roofs of a storey and its rooms that follow them, for dormers. Kept until they change."""
-    layout = Layout(read_plan(plan_object(collection)))
-    settings = plan_object(collection).house_builder
-    styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
-    above = _around(collection).above
-    key = repr((layout.source, styles, above))
-    if _slopes.get(collection.name, ("",))[0] != key:
-        _slopes[collection.name] = (key, roof_edges(layout, styles, above),
-                                    vaulted_rooms(layout, styles))
-    return _slopes[collection.name][1:]
+    """The roofs of a storey and its rooms that follow them, for dormers."""
+    here, above = known(collection), _above(collection)
+    return here.get("slopes", above, lambda: (
+        roof_edges(here.layout, here.styles, above), vaulted_rooms(here.layout, here.styles)))
+
+
+def roofs_of(collection) -> list[tuple[Plan, list]]:
+    """The plans of shapes_of for the storey as it is, each with its sheets. Only to look at."""
+    here, above = known(collection), _above(collection)
+    return here.get("roofs", above, lambda: [
+        (made, all_sheets(made)) for made in shapes_of(collection, here.layout.source.copy())])
+
+
+def roof_of_section(collection, plan: Plan, number: int) -> list:
+    """The sheets of one roof section of a changed plan, to show while it is dragged."""
+    layout = known(collection).layout
+    level = level_of(plan.sections[number], layout, building_heights(layout))
+    made = section_shape.frame(plan, number, layout, level, _above(collection))
+    return sheets_of(made) or all_sheets(made)
+
+
+def _gables_of(layout: Layout, styles, above) -> tuple:
+    gables = find_gables(layout, styles, above)
+    return gables, layout.lids
 
 
 def add_gables(collection, layout: Layout, styles) -> None:
-    above = _around(collection).above
+    above = _above(collection)
     key = repr((layout.source, styles, above))
     if _gables.get(collection.name, ("",))[0] != key:
-        gables = find_gables(layout, styles, above)
-        _gables[collection.name] = key, gables, layout.lids
+        _gables[collection.name] = key, *_gables_of(layout, styles, above)
     _, layout.gables, layout.lids = _gables[collection.name]
 
 
@@ -317,7 +400,7 @@ def shaped_plan(collection, plan: Plan) -> Plan:
     settings = plan_object(collection).house_builder
     layout = Layout(plan)
     styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
-    above = _around(collection).above
+    above = _above(collection)
     key = repr((plan, styles, above))
     if _shaped.get(collection.name, ("",))[0] != key:
         _shaped[collection.name] = key, with_shape(plan, styles, above)
@@ -332,7 +415,7 @@ def shapes_of(collection, plan: Plan) -> list[Plan]:
     settings = plan_object(collection).house_builder
     layout = Layout(plan)
     styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
-    above = _around(collection).above
+    above = _above(collection)
     key = repr((plan, styles, above))
     if _shaped.get(collection.name, ("",))[0] != key:
         _shaped[collection.name] = key, frames(plan, layout, styles, building_heights(layout), above)
@@ -379,12 +462,26 @@ def rebuild(collection, plan: Plan | None = None, draft: bool = False,
     for other in stack[max(0, here - 1):]:  # Supports may stand on this storey from high up.
         if other != collection and plan_object(other).mode != "EDIT":
             try:
-                _rebuild(other)
+                if plan_object(other).get(BUILT) != _all_of(other):
+                    _rebuild(other)
+                else:
+                    show_covers(other)
             except ValueError as error:  # Its own walls have a problem, which shows there.
                 print(f"House Builder: {other.name}: {error}")
     for storey in stack:
         _sync_stairs(storey)
     _sync_on_roof(stack)
+
+
+def _all_of(collection) -> str:
+    """All that the parts of a storey depend on, to tell whether it has to be built again."""
+    source = plan_object(collection)
+    here = known(collection)
+    stored = (here.key, source.house_builder.read(), _around(collection), exterior_of(collection),
+              _site_beside(collection), [openings.read(o) for o in openings.objects_of(collection)],
+              fixtures.snapshot(collection), sorted((o.name, [m.name if m else "" for m in o.data.materials])
+                     for o in collection.objects if o.type == "MESH"))
+    return blake2b(repr(stored).encode(), digest_size=12).hexdigest()
 
 
 def _sync_stairs(storey) -> None:
@@ -472,7 +569,7 @@ def _around(collection) -> Around:
     below, above = neighbours(collection)
     around = Around()
     if above:
-        around.above = _outlines(above) + fixtures.outlines(above)
+        around.above = _above(collection)
         around.ceiling_holes = stair_objects.holes(collection, *climb(collection))
     if below:
         around.floor_holes = stair_objects.holes(below, *climb(below))
@@ -480,6 +577,12 @@ def _around(collection) -> Around:
         _look_down(collection, around)
         around.below = _outlines(below, "ceiling")
     return around
+
+
+def _above(collection) -> list:
+    """The outlines of the rooms and balconies of the storey above."""
+    above = neighbours(collection)[1]
+    return _outlines(above) + fixtures.outlines(above) if above else []
 
 
 def _look_down(collection, around: Around) -> None:
@@ -506,21 +609,20 @@ def outlines_above(collection) -> list:
 
 
 def _outlines(collection, switch=None) -> list:
-    source = plan_object(collection)
-    settings = source.house_builder
     try:
-        layout = Layout(read_plan(source))
+        here = known(collection)
     except ValueError:
         return []
-    styles = room_records.styles(settings, room_records.match(settings, layout), settings.read())
-    return outlines(layout, styles, switch)
+    return list(here.get(f"outlines {switch}", None, lambda: outlines(
+        here.layout, here.styles, switch)))
 
 
 def _footprint(collection) -> list:
     try:
-        return footprint(Layout(read_plan(plan_object(collection))))
+        here = known(collection)
     except ValueError:
         return []
+    return list(here.get("footprint", None, lambda: footprint(here.layout)))
 
 
 def _site(collection, layout, params, styles, around, exterior) -> Site:
@@ -553,11 +655,15 @@ def _site(collection, layout, params, styles, around, exterior) -> Site:
 
 def site_of(collection) -> Site:
     """The same, for tools that show where something will go."""
-    settings = plan_object(collection).house_builder
-    params = settings.read()
-    layout = Layout(read_plan(plan_object(collection)))
-    styles = room_records.styles(settings, room_records.match(settings, layout), params)
-    return _site(collection, layout, params, styles, _around(collection), exterior_of(collection))
+    here, around, exterior = known(collection), _around(collection), exterior_of(collection)
+    params = plan_object(collection).house_builder.read()
+    return here.get("site", (params, around, exterior, _site_beside(collection)), lambda: _site(
+        collection, here.layout, params, here.styles, around, exterior))
+
+
+def _site_beside(collection) -> list:
+    """What a site has of the storeys above and below."""
+    return [_footprint(storey) if storey else None for storey in neighbours(collection)]
 
 
 def _rebuild(collection, plan: Plan | None = None, draft: bool = False,
@@ -658,6 +764,7 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False,
         hulls += fixtures.sync_steps(collection, -site.ground, params.texture_size)
     fixtures.note_count(collection, source)
     _set_hulls(collection, source, hulls, "COLLISION")
+    source[BUILT] = _all_of(collection)
 
 
 _CURVED = {"Walls", "ExteriorWalls", "Roof", "RoofTrim", "Foundation", "Siding", "ExteriorTrim"}

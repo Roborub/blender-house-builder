@@ -38,6 +38,11 @@ def read(settings) -> list[Section]:
     return [s for s in map(read_one, settings.roof_sections) if s]
 
 
+def stored(settings) -> tuple:
+    """The same without working it out, to tell whether anything changed."""
+    return tuple((r.name, r.shape, read_params(SectionParams, r)) for r in settings.roof_sections)
+
+
 def write(settings, sections) -> None:
     """Bring the list up to date, if anything changed."""
     if read(settings) == sections and len(settings.roof_sections) == len(sections):

@@ -7,7 +7,9 @@ is made whole first. After that, what is inside of another one is taken out of i
 from __future__ import annotations
 
 import math
+from collections import OrderedDict
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 from .attic import below, without
 from .building_params import ROOFS, BuildingParams
@@ -114,6 +116,15 @@ def level_of(one: Section, layout: Layout, heights) -> float:
 
 
 def overlap(one, other) -> float:
+    """The area that two outlines share."""
+    return _overlap(tuple(map(tuple, one)), tuple(map(tuple, other)))
+
+
+@lru_cache(4096)
+def _overlap(one, other) -> float:
+    if any(max(p[k] for p in a) < min(p[k] for p in b)
+           for a, b in ((one, other), (other, one)) for k in (0, 1)):
+        return 0.0
     found = combine([[list(one)], [list(other)]], lambda u: None if None in u else True)
     return sum(area(s.points) - sum(abs(area(h.points)) for h in s.holes)
                for s in found.get(True, ()))
@@ -263,13 +274,45 @@ def _along(p, outline) -> bool:
                for a, b in zip(outline, outline[1:] + outline[:1]))
 
 
+_cut: OrderedDict = OrderedDict()  # What cut_away made of the last meshes.
+
+
 def cut_away(mesh: MeshData, spaces: list[tuple[Space, bool]]) -> MeshData:
     """The mesh without what is inside of other roofs. Where a face is shared, it stays if the
-    space comes with False."""
+    space comes with False.
+
+    Most of a roof stays as it was between two updates of a house, so the last results are kept.
+    They are only to read from.
+    """
+    if not mesh.faces:
+        return MeshData()
+    corners = list(zip(*mesh.vertices))
+    low, high = [min(c) for c in corners], [max(c) for c in corners]
+    near = [(tuple(space.planes), wins) for space, wins in spaces
+            if not any(level + TIE < sum(min(n * a, n * b) for n, a, b in zip(normal, low, high))
+                       for normal, level, _ in space.planes)]
+    key = (tuple(mesh.vertices), tuple(mesh.faces), tuple(mesh.materials), tuple(mesh.rooms),
+           tuple(mesh.islands), tuple(mesh._shifts.items()), tuple(near))
+    if key not in _cut:
+        _cut[key] = _cut_away(mesh, near)
+        if len(_cut) > 200:
+            _cut.popitem(last=False)
+    _cut.move_to_end(key)
+    return _cut[key]
+
+
+def _cut_away(mesh: MeshData, spaces) -> MeshData:
     result = MeshData()
     islands: dict[int, int] = {}
     for i in range(len(mesh.faces)):
         points, n = mesh.points(i), mesh.normal(i)
+        near = [s for s in spaces if not _is_outside(points, s[0])]
+        island = islands.setdefault(mesh.islands[i], len(islands))
+        material = in_room(mesh.materials[i], mesh.rooms[i])
+        shift = mesh.shift_of(i)
+        if not near:
+            result.face(points, n, material, island, shift=shift)
+            continue
         ux, uy = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)) if abs(n[2]) > 0.999 else _axes(n)
         o = points[0]
         flat = [tuple(sum((p[k] - o[k]) * axis[k] for k in range(3)) for axis in (ux, uy))
@@ -280,12 +323,9 @@ def cut_away(mesh: MeshData, spaces: list[tuple[Space, bool]]) -> MeshData:
         flat = flat if area(flat) > 0 else flat[::-1]
         own = convex_pieces(flat)
         holes = []
-        for space, wins in spaces:
-            if any(all(dot(normal, p) > level + TIE for p in points)
-                   for normal, level, _ in space.planes):
-                continue  # All of it is on the outside.
+        for planes, wins in near:
             part = box
-            for normal, level, outer in space.planes:
+            for normal, level, outer in planes:
                 # Only for faces in the same plane. Elsewhere it would leave slivers.
                 same = outer and abs(dot(normal, n)) > 0.99999
                 more = (TIE if wins else -TIE) if same else 0.0
@@ -295,9 +335,6 @@ def cut_away(mesh: MeshData, spaces: list[tuple[Space, bool]]) -> MeshData:
                     break
             if len(part) > 2 and any(_overlaps(part, p) for p in own):
                 holes.append(part)
-        island = islands.setdefault(mesh.islands[i], len(islands))
-        material = in_room(mesh.materials[i], mesh.rooms[i])
-        shift = mesh.shift_of(i)
         if not holes:
             result.face(points, n, material, island, shift=shift)
             continue
@@ -309,6 +346,18 @@ def cut_away(mesh: MeshData, spaces: list[tuple[Space, bool]]) -> MeshData:
                         n, material, island, shift=shift)
     result._island_count = len(islands)
     return result
+
+
+def _is_outside(points, planes) -> bool:
+    """Whether all points are in front of one of the planes."""
+    for (x, y, z), level, _ in planes:
+        level += TIE
+        for p in points:
+            if x * p[0] + y * p[1] + z * p[2] <= level:
+                break
+        else:
+            return True
+    return False
 
 
 def _overlaps(one, other) -> bool:

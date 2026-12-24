@@ -82,7 +82,7 @@ class Dormer:
     def meet(self, x: float, extra: float = 0.0) -> float:
         """How far in its roof meets a slope that is ``extra`` below the main one."""
         steep = self.slope - (0.0 if self.gabled else self.rise)
-        return (self.under(x, 0.0) + extra) / steep
+        return (self.under(x, 0.0) + extra) / max(steep, 1e-3)
 
     def across(self, half: float) -> list[float]:
         """Its sides, with the ridge between them."""

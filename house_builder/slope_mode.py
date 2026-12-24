@@ -8,13 +8,12 @@ import bpy
 from bpy_extras import view3d_utils
 from mathutils import Vector
 
-from . import opening_objects as objects
 from .dimensions import format_length
 from .drawn import (
-    PART_KEY, all_plans, find_building, plan_object, read_plan, rebuild, shapes_of,
+    PART_KEY, all_plans, find_building, plan_object, read_plan, roofs_of,
 )
 from .guides import Mark, Span, parts, strongest
-from .overlay import draw_guides, draw_lines, is_imperial
+from .overlay import draw_faces, draw_guides, draw_lines, draw_points, is_imperial
 from .plan import MERGE_DISTANCE, area, segment_position
 from .shape import (
     LOWEST, all_sheets, flattened, hit, sheets_of, slid, stop_at, with_cut, with_heights,
@@ -33,6 +32,11 @@ SHAPE_COLOR = (0.9, 0.95, 1.0, 0.75)
 HOVER_COLOR = (1.0, 0.85, 0.3, 1.0)
 HELD_COLOR = (0.45, 0.8, 1.0, 1.0)
 BAD_COLOR = (1.0, 0.3, 0.25, 1.0)
+
+
+def roofs_on(building) -> list:
+    """All the roofs of a storey that can be shaped: pairs of a plan and one of its sheets."""
+    return [(plan, sheet) for plan, sheets in roofs_of(building) for sheet in sheets]
 
 
 class SlopeMode:
@@ -96,8 +100,7 @@ class SlopeMode:
             matrix = source.matrix_world
             try:
                 old = read_plan(source)
-                shapes = [(plan, sheet) for plan in shapes_of(find_building(source), old)
-                          for sheet in all_sheets(plan)]
+                shapes = roofs_on(find_building(source))
             except ValueError:
                 continue
             for plan, sheet in shapes:
@@ -146,8 +149,7 @@ class SlopeMode:
             matrix = source.matrix_world
             try:
                 old = read_plan(source)
-                shapes = [(plan, sheet) for plan in shapes_of(find_building(source), old)
-                          for sheet in all_sheets(plan)]
+                shapes = roofs_on(find_building(source))
             except ValueError:
                 continue
             for plan, sheet in shapes:
@@ -179,10 +181,10 @@ class SlopeMode:
                 continue
             try:
                 old = read_plan(source)
-                shapes = shapes_of(building, old) if old.sections else []
+                shapes = roofs_on(building) if old.sections else []
                 p = tuple(frame.inverted() @ place)
-                over = [(sheet.height(p), plan, sheet) for plan in shapes
-                        for sheet in all_sheets(plan) if sheet.covers(p)]
+                over = [(sheet.height(p), plan, sheet) for plan, sheet in shapes
+                        if sheet.covers(p)]
             except ValueError:
                 continue
             _, plan, sheet = max(over, key=lambda f: f[0] or 0.0, default=(0.0, None, None))
@@ -236,9 +238,9 @@ class SlopeMode:
             building, layout, wall, along, z, _ = found
             a, d = layout.start((wall, 0)), layout.direction((wall, 0))
             p = (a[0] + d[0] * along, a[1] + d[1] * along)
-            self.building, self.old = building.name, layout.source
-            shapes = [(plan, s) for plan in shapes_of(building, self.old)
-                      for s in all_sheets(plan) if self.side_at(s, p) is not None]
+            self.building, self.old = building.name, layout.source.copy()
+            shapes = [(plan, s) for plan, s in roofs_on(building)
+                      if self.side_at(s, p) is not None]
             self.plan, self.sheet = min(shapes, default=(self.old, None), key=lambda f: (
                 round(abs(f[1].points[self.side_at(f[1], p)[0]][2] - (z or 0.0)), 1),
                 area(f[1].outline)))  # Of the roofs at this wall.
@@ -438,8 +440,7 @@ class SlopeMode:
             matrix = source.matrix_world
             try:
                 old = read_plan(source)
-                shapes = [(plan, sheet) for plan in shapes_of(find_building(source), old)
-                          for sheet in all_sheets(plan)]
+                shapes = roofs_on(find_building(source))
             except ValueError:
                 continue
             for number, (plan, sheet) in enumerate(shapes):
@@ -565,20 +566,12 @@ class SlopeMode:
         self.show_plan(building, with_heights(self.plan, sheet, new))
 
     def show_plan(self, building, plan):
-        """Rebuild the roof with a change that isn't finished yet."""
+        """Show the roof with a change that isn't finished yet. It is only drawn, because building
+        it takes too long to follow the mouse on a large house."""
         self.held["shape"] = plan
         plan = whole(plan)
         self.held["edit"] = Edit(plan, [plan.ends(w) for w in plan.walls], [])
-        self.message = self.note = ""
-        try:
-            rebuild(building, plan, draft=True, roof=True)
-        except ValueError as error:
-            self.message = str(error)
-            return
-        blocked = sum(bool(o[objects.PROBLEM_KEY]) for o in objects.objects_of(building))
-        if blocked:
-            self.note = (f"{blocked} doors or windows don't fit" if blocked > 1
-                         else "1 door or window doesn't fit")
+        self.message = ""
 
     def snap_height(self, building, height, moved):
         """In steps, or level with another point."""
@@ -637,12 +630,13 @@ class SlopeMode:
         """The plans of the roofs of a storey, with the change that is going on."""
         building = find_building(source)
         plan = self.held.get("shape") if self.held and building.name == self.building else None
-        if plan is None:
-            return shapes_of(building, read_plan(source))
-        if plan.part is None:
+        if plan and plan.part is None:
             return [plan]
+        shapes = [p for p, _ in roofs_of(building)]
+        if plan is None:
+            return shapes
         return [plan if p.part.number == plan.part.number and p.part.section.points
-                == plan.part.section.points else p for p in shapes_of(building, plan.part.storey)]
+                == plan.part.section.points else p for p in shapes]
 
     def shape_keys(self):
         if self.drawing:
@@ -676,11 +670,8 @@ class SlopeMode:
                     shaped = [s for plan in shapes for s in sheets_of(plan)]
                 except ValueError:
                     continue
-                for sheet in shaped:
-                    for fitted in sheet.fronts.values():
-                        self.draw_front(source.matrix_world, fitted, SHAPE_COLOR, 1.5, 0)
-                for sheet in sheets:
-                    self.draw_cuts(source.matrix_world, sheet)
+                self.draw_fitted(source.matrix_world, shaped, 1.5, 0)
+                self.draw_cuts(source.matrix_world, sheets)
         building = bpy.data.collections.get(self.building) if self.building else None
         if self.drawing:
             if building and self.sheet and self.drawing["spot"]:
@@ -692,6 +683,8 @@ class SlopeMode:
         matrix = plan_object(building).matrix_world
         color = BAD_COLOR if self.message else HELD_COLOR if self.held else HOVER_COLOR
         kind, points = self.part["kind"], self.part["points"]
+        if self.held and self.held.get("shape"):
+            self.draw_roof(matrix, self.held_roof())
         if self.held and self.held.get("slide"):  # Its points have other numbers on the way.
             on = sheet.cuts.get(self.part["cut"], [])
             lines = [sheet.points[i] for pair in zip(on, on[1:]) for i in pair]
@@ -707,15 +700,38 @@ class SlopeMode:
         if len(points) > 1:
             lines = [sheet.points[i] for pair in zip(points, points[1:]) for i in pair]
             draw_lines([matrix @ Vector(p) for p in lines], color, 5, through=0.9)
-        for i in self.part["alone"] if kind == "POINT" else points:
-            self.draw_point(matrix, sheet.points[i], color, 9)
+        draw_points([matrix @ Vector(sheet.points[i]) for i in (
+            self.part["alone"] if kind == "POINT" else points)], color, 9)
 
-    def draw_cuts(self, matrix, sheet):
-        for on in sheet.cuts.values():
-            lines = [sheet.points[i] for pair in zip(on, on[1:]) for i in pair]
-            draw_lines([matrix @ Vector(p) for p in lines], SHAPE_COLOR, 2, through=0.7)
-            for i in on:
-                self.draw_point(matrix, sheet.points[i], SHAPE_COLOR, 6)
+    def held_roof(self):
+        """The sheets of the roof that is being changed, with its gables."""
+        plan = self.held["shape"]
+        sheets = sheets_of(plan) or all_sheets(plan)
+        return [s for s in sheets if s.outline == self.sheet.outline] or sheets
+
+    @staticmethod
+    def draw_roof(matrix, sheets):
+        """What a roof will look like: its slopes, and its walls down to the floor."""
+        for sheet in sheets:
+            faces = [[matrix @ Vector((*p, sheet.level(plane, p))) for p in patch]
+                     for patch, plane in sheet.patches]
+            draw_faces(faces, (*HELD_COLOR[:3], 0.25))
+            lines = [q for face in faces for pair in zip(face, face[1:] + face[:1]) for q in pair]
+            for i in sheet.rim:
+                lines += [matrix @ Vector((*sheet.points[i][:2], 0.0)),
+                          matrix @ Vector(sheet.points[i])]
+            draw_lines(lines, HELD_COLOR, 1.5, through=0.8)
+
+    @staticmethod
+    def draw_cuts(matrix, sheets):
+        lines, points = [], []
+        for sheet in sheets:
+            for on in sheet.cuts.values():
+                spots = [matrix @ Vector(sheet.points[i]) for i in on]
+                lines += [p for pair in zip(spots, spots[1:]) for p in pair]
+                points += spots
+        draw_lines(lines, SHAPE_COLOR, 2, through=0.7)
+        draw_points(points, SHAPE_COLOR, 6)
 
     def draw_line_preview(self, matrix):
         """The cut from where it starts to the mouse, over the slopes."""
@@ -739,20 +755,10 @@ class SlopeMode:
             path.append((*fold[-1][:2], 0.0))
         lines = [p for pair in zip(path, path[1:]) for p in pair]
         draw_lines([matrix @ Vector(p) for p in lines], CUT_COLOR, 3, through=0.8)
-        for p in fold:
-            self.draw_point(matrix, p, CUT_COLOR, 7)
+        draw_points([matrix @ Vector(p) for p in fold], CUT_COLOR, 7)
         if self.guided:
             draw_guides(context, matrix, self.cut["span"], self.cut["spot"])
 
-    def draw_point(self, matrix, p, color, pixels):
-        """A square of a fixed size on the screen."""
-        view = self.area.spaces.active.region_3d
-        region = next(r for r in self.area.regions if r.type == "WINDOW")
-        middle = matrix @ Vector(p)
-        spot = self.on_screen(matrix, p)
-        if spot is None:
-            return
-        half = pixels / 2
-        ends = [view3d_utils.region_2d_to_location_3d(region, view, (spot[0] + x, spot[1]), middle)
-                for x in (-half, half)]
-        draw_lines(ends, color, pixels, through=1.0)
+    @staticmethod
+    def draw_point(matrix, p, color, pixels):
+        draw_points([matrix @ Vector(p)], color, pixels)
