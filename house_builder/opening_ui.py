@@ -38,10 +38,9 @@ def _changed(self, context):
         return
     objects.come_last(building, self.id_data)
     try:
+        rebuild(building)
         if tool:
-            tool.show(building)
-        else:
-            rebuild(building)
+            tool.refresh(context)
     except ValueError as error:
         print(f"House Builder: {error}")
 

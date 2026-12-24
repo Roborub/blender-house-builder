@@ -22,6 +22,12 @@ def read(record, params: BuildingParams) -> BuildingParams:
     return replace(params, **{name: plain(getattr(record, name)) for name in ROOM_SETTINGS})
 
 
+def stored(settings) -> tuple:
+    """All that styles depends on, to tell whether anything changed."""
+    return tuple((r.shape, *(plain(getattr(r, name)) for name in ROOM_SETTINGS))
+                 for r in settings.rooms)
+
+
 def match(settings, layout: Layout):
     """For each of the layout's rooms, the record it had or came from. See match_rooms."""
     if not layout.rooms:

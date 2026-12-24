@@ -12,9 +12,12 @@ from . import exterior_objects as fixtures
 from . import section_records
 from .building import building_heights
 from .dimensions import format_length
-from .drawn import all_plans, find_building, outlines_above, plan_object, read_plan, with_section
-from .overlay import draw_lines, is_imperial
-from .plan import Layout, Plan, Wall, segment_position
+from .drawn import (
+    all_plans, find_building, known, outlines_above, plan_object, read_plan, roof_of_section,
+    with_section,
+)
+from .overlay import draw_lines, draw_points, is_imperial
+from .plan import Plan, Wall, segment_position
 from .polygons import is_simple
 from .porch import moved_edge
 from .section_shape import is_shaped, reshaped
@@ -105,7 +108,7 @@ class SectionMode:
         self.plan = read_plan(plan_object(building))
         self.level = max((w.height for w in self.plan.walls), default=2.7)
         try:
-            layout = Layout(self.plan)
+            layout = known(building).layout
             heights = building_heights(layout)
             self.levels = [level_of(s, layout, heights) for s in self.plan.sections]
         except ValueError:
@@ -280,6 +283,10 @@ class SectionMode:
             return
         self.held["shown"] = made
         self.show_plan(building, plan)
+        try:
+            self.held["roof"] = roof_of_section(building, plan, self.held["section"])
+        except ValueError:
+            self.held["roof"] = []
 
     def dragged(self, building, event, part, number):
         one, level = self.plan.sections[number], self.levels[number]
@@ -372,6 +379,7 @@ class SectionMode:
                        color, width, through=0.7)
 
         edit = self.held["edit"] if self.held else None
+        self.draw_roof(matrix, self.held.get("roof", ()) if self.held else ())
         sections = edit.plan.sections if edit else self.plan.sections
         chosen = self.held.get("section") if edit else self.chosen
         for i, one in enumerate(sections):
@@ -381,8 +389,8 @@ class SectionMode:
                 continue
             color = BAD_COLOR if self.message else HELD_COLOR if self.held else HOVER_COLOR
             ring(one.points, level, color, 3)
-            for p in (*one.points, centre(one.points)):
-                self.draw_point(matrix, (*p, level), color, 9)
+            draw_points([matrix @ Vector((*p, level)) for p in (
+                *one.points, centre(one.points))], color, 9)
         part = self.part
         if not part or part["spot"] is None or self.held:
             return
@@ -390,8 +398,7 @@ class SectionMode:
             points = [matrix @ Vector((*p, self.level)) for p in (*self.line, part["spot"])]
             draw_lines([p for pair in zip(points, points[1:]) for p in pair], CUT_COLOR, 3,
                        through=0.7)
-            for p in self.line:
-                self.draw_point(matrix, (*p, self.level), CUT_COLOR, 9)
+            draw_points([matrix @ Vector((*p, self.level)) for p in self.line], CUT_COLOR, 9)
         if part["kind"] in {"NEW", "LINE"}:
             self.draw_point(matrix, (*part["spot"], self.level), CUT_COLOR, 9)
         elif part["kind"] == "EDGE":

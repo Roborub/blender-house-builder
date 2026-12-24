@@ -66,6 +66,9 @@ a game. Moving or removing walls keeps the curves.
 **Measurements** go from the middle of one wall to the middle of the next. They follow the
 scene's units, metric or imperial, and are never exported.
 
+While you drag a wall, a corner or a roof, blue lines show where it goes. The house itself changes
+when you let go.
+
 ### Rooms
 
 ![The rooms list with one room highlighted, and a building with a different roof on every room](docs/rooms.png)
@@ -291,8 +294,9 @@ Pink lines show what a door or window lines up with:
 
 Guides catch when the mouse is about 12 pixels away, so they also pull when you are zoomed out.
 
-The panel stays usable while you place, and the preview follows every change. A red
-outline means there is no room for a hole, and the header says why.
+The panel stays usable while you place, and the preview follows every change. The hole is cut when
+you click, so the preview stays quick on large houses. A red outline means there is no room for a
+hole, and the header says why.
 
 **Move** and **Remove** do the same with a plain click, on doors and windows only.
 

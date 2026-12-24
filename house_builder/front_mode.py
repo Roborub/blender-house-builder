@@ -9,9 +9,9 @@ import bpy
 from mathutils import Vector
 
 from .dimensions import format_length
-from .drawn import all_plans, find_building, plan_object, read_plan, shapes_of
+from .drawn import all_plans, find_building, plan_object, read_plan, roofs_of
 from .guides import Mark, Span, parts, strongest
-from .overlay import draw_guides, draw_lines, is_imperial
+from .overlay import draw_guides, draw_lines, draw_points, is_imperial
 from .plan import segment_position
 from .shape import all_sheets, front_at, sheets_of
 from .slope_mode import (
@@ -59,7 +59,7 @@ class FrontMode:
             matrix = source.matrix_world
             try:
                 old = read_plan(source)
-                shapes = [(plan, sheet) for plan in shapes_of(find_building(source), old)
+                shapes = [(plan, sheet) for plan, _ in roofs_of(find_building(source))
                           for sheet in sheets_of(plan)]
             except ValueError:
                 continue
@@ -356,14 +356,14 @@ class FrontMode:
                     sheets = [s for plan in self.shapes_now(source) for s in sheets_of(plan)]
                 except ValueError:
                     continue
-                for sheet in sheets:
-                    for fitted in sheet.fronts.values():
-                        self.draw_front(source.matrix_world, fitted, SHAPE_COLOR, 2, 7)
+                self.draw_fitted(source.matrix_world, sheets, 2, 7)
         building = bpy.data.collections.get(self.building) if self.building else None
         if not building or not self.part:
             return
         matrix = plan_object(building).matrix_world
         kind = self.part["kind"]
+        if self.held and self.held.get("shape"):
+            self.draw_roof(matrix, self.held_roof())
         if self.shown:
             color = BAD_COLOR if self.message else HELD_COLOR if self.held else (
                 CUT_COLOR if kind == "NEW" else HOVER_COLOR)
@@ -374,12 +374,30 @@ class FrontMode:
         if self.guided and self.mark and (kind == "NEW" or self.held and kind != "PEAK"):
             draw_guides(bpy.context, matrix, self.span, self.mark)
 
-    def draw_front(self, matrix, fitted, color, width, pixels):
-        feet = [(*p, fitted.base) for p in fitted.feet]
-        peak, end = (*fitted.peak, fitted.top), (*fitted.end, fitted.top)
-        lines = [peak, end]
-        for foot in feet:
-            lines += [foot, peak, foot, end]
-        draw_lines([matrix @ Vector(p) for p in lines], color, width, through=0.7)
-        for p in (*feet, peak) if pixels else ():
-            self.draw_point(matrix, p, color, pixels)
+    @staticmethod
+    def draw_front(matrix, fitted, color, width, pixels):
+        lines, points = _lines_of(matrix, fitted)
+        draw_lines(lines, color, width, through=0.7)
+        draw_points(points, color, pixels)
+
+    @staticmethod
+    def draw_fitted(matrix, sheets, width, pixels):
+        """All gables of some roofs at once."""
+        lines, points = [], []
+        for sheet in sheets:
+            for fitted in sheet.fronts.values():
+                more = _lines_of(matrix, fitted)
+                lines, points = lines + more[0], points + more[1]
+        draw_lines(lines, SHAPE_COLOR, width, through=0.7)
+        if pixels:
+            draw_points(points, SHAPE_COLOR, pixels)
+
+
+def _lines_of(matrix, fitted):
+    """The edges of a gable, and its corners."""
+    feet = [matrix @ Vector((*p, fitted.base)) for p in fitted.feet]
+    peak, end = (matrix @ Vector((*p, fitted.top)) for p in (fitted.peak, fitted.end))
+    lines = [peak, end]
+    for foot in feet:
+        lines += [foot, peak, foot, end]
+    return lines, [*feet, peak]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_left
+from functools import lru_cache
 
 from .plan import Point, area, crossing, segment_position
 
@@ -192,6 +193,21 @@ def roof_slopes(points: list[Point], gables: set[int] = frozenset(),
     nothing or a corner runs into another edge, and the outline may then fall apart
     into several. The area an edge sweeps over is its roof face.
     """
+    found = _known_slopes(tuple(points), frozenset(gables), speeds and tuple(speeds))
+    if found is None:
+        raise ValueError("These slopes don't meet")
+    return [(edge, list(corners)) for edge, corners in found]
+
+
+@lru_cache(512)
+def _known_slopes(points, gables, speeds):
+    try:
+        return _roof_slopes(list(points), gables, speeds)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def _roof_slopes(points, gables, speeds):
     directions = _directions(points)
     normals = [(-d[1], d[0]) for d in directions]
     speeds = [0.0 if i in gables else speeds[i] if speeds else 1.0 for i in range(len(points))]

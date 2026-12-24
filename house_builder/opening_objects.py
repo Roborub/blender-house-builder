@@ -178,9 +178,7 @@ def sync(collection, source, layout, objects, placed, texture_size, draft) -> No
             obj[FLIP_KEY] = spot.front_side
         with paused():
             settings(obj).position = along
-        # Shutters are for the weather side, whichever way the window was put in.
-        behind = (layout.is_inside((spot.wall, spot.front_side))
-                  and not layout.is_inside((spot.wall, 1 - spot.front_side)))
+        behind = is_behind(layout, spot)
         look = repr((spot.params, wall.thickness, texture_size, draft, behind))
         if obj.get(LOOK_KEY) != look:
             _dress(collection, obj, spot.params, wall.thickness, texture_size, not draft, behind)
@@ -188,11 +186,38 @@ def sync(collection, source, layout, objects, placed, texture_size, draft) -> No
     source[COUNT_KEY] = count
 
 
-def _dress(collection, obj, params, thickness, texture_size, uvs, behind=False) -> None:
+def is_behind(layout, placed) -> bool:
+    """Whether the weather is at the back. Shutters go there, whichever way the window was put."""
+    return (layout.is_inside((placed.wall, placed.front_side))
+            and not layout.is_inside((placed.wall, 1 - placed.front_side)))
+
+
+def preview_lines(params: OpeningParams, thickness: float, behind: bool) -> list:
+    """The edges of a door or window as pairs of points, to show it before it is there."""
+    meshes = [((0.0, 0.0), 0.0, _frame(params, thickness, behind))]
+    if params.kind == DOOR:
+        meshes += [((leaf.hinge, 0.0), leaf.turn, leaf.mesh)
+                   for leaf in door_leaves(params, thickness)]
+    lines = []
+    for (x, y), turn, data in meshes:
+        s, c = math.sin(turn), math.cos(turn)
+        spots = [(x + p[0] * c - p[1] * s, y + p[0] * s + p[1] * c, p[2]) for p in data.vertices]
+        edges = {frozenset(pair) for face in data.faces for pair in zip(face, face[1:] + face[:1])}
+        lines += [spots[i] for edge in edges for i in edge]
+    return lines
+
+
+def _frame(params, thickness, behind):
+    """All of a door or window that doesn't move."""
     data = (door_frame_mesh if params.kind == DOOR else window_mesh)(params, thickness)
     if params.shutters != "NONE":
         shutters = shutter_mesh(params, thickness, behind)
         data.take(shutters, [True] * len(shutters.faces))
+    return data
+
+
+def _dress(collection, obj, params, thickness, texture_size, uvs, behind=False) -> None:
+    data = _frame(params, thickness, behind)
     swap_mesh(obj, _mesh(obj.name, data, params, texture_size, uvs))
     leaves = door_leaves(params, thickness) if params.kind == DOOR else []
     obj[LEAVES_KEY] = len(leaves)
