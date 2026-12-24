@@ -22,6 +22,7 @@ POLE = 0.07
 LANDING = math.radians(50)  # The wedge at the top of a spiral.
 BEAM = 0.2
 RAIL = (0.05, 0.04)  # Width and height of the handrail.
+FENCE = 0.06  # Thickness of a railing in the collision.
 INSET = 0.05  # From the side of the steps to the railing.
 
 
@@ -199,13 +200,23 @@ def stair_mesh(params: StairParams, rise: float, slab: float, beside=None, besid
         top = rise + (params.railing_height if params.railing != "NONE" else 0.0)
         _post(mesh, _pole_ring(params), 0.0, top, METAL if params.build != "SOLID" else TRIM)
     if params.railing != "NONE":
-        for wanted, side in ((params.railing_left, "left"), (params.railing_right, "right")):
-            if wanted:
-                side_railing(mesh, stairs, params, side, beside)
-        if params.railing_top:
-            for hole in opening(stairs, params, slab):
-                _top_railing(mesh, stairs, params, hole, beside_top)
+        for run in _runs_beside(stairs, params, beside):
+            railing(mesh, run, params)
+        for run in _runs_above(stairs, params, slab, beside_top):
+            railing(mesh, run, params, level=True)
     return mesh
+
+
+def _runs_beside(stairs: Stairs, params: StairParams, beside) -> list:
+    """The railings that go up with the steps."""
+    return [run for wanted, side in ((params.railing_left, "left"), (params.railing_right, "right"))
+            if wanted for run in side_runs(stairs, params, side, beside)]
+
+
+def _runs_above(stairs: Stairs, params: StairParams, slab: float, beside) -> list:
+    """The railings on the floor above."""
+    return [run for hole in (opening(stairs, params, slab) if params.railing_top else ())
+            for run in _top_runs(stairs, hole, beside)]
 
 
 def _wall_face(mesh, a, b, low, high, material, extra=()):
@@ -334,8 +345,8 @@ def _above(polygon, low):
 # Railings
 
 
-def side_railing(mesh, stairs: Stairs, params: StairParams, side: str, beside):
-    """A railing along one side. It follows the middle of every step."""
+def side_runs(stairs: Stairs, params: StairParams, side: str, beside) -> list:
+    """The railings along one side. They follow the middle of every step."""
     runs: list[list] = [[]]
     for step in stairs.steps:
         line = getattr(step, side)
@@ -356,9 +367,7 @@ def side_railing(mesh, stairs: Stairs, params: StairParams, side: str, beside):
             runs[-1].append((p, step.top))
         if step is stairs.steps[-1]:
             runs[-1].append((line[-1], stairs.rise))
-    for run in runs:
-        for part in _free_parts(run, beside):
-            railing(mesh, part, params)
+    return [part for run in runs for part in _free_parts(run, beside)]
 
 
 def _free_parts(run, beside):
@@ -402,8 +411,8 @@ def _corner_offsets(normals):
     return [*offsets, normals[-1]]
 
 
-def _top_railing(mesh, stairs: Stairs, params: StairParams, hole, beside):
-    """A railing on the floor above, around the opening but for the way out."""
+def _top_runs(stairs: Stairs, hole, beside) -> list:
+    """The railings on the floor above, around the opening but for the way out."""
     a, b = stairs.exit
     exit_middle = _part(a, b, 0.5)
     if area(hole) < 0:
@@ -421,7 +430,7 @@ def _top_railing(mesh, stairs: Stairs, params: StairParams, hole, beside):
 
     start = next((i for i in range(n) if is_exit(i)), None)
     if start is None:
-        return
+        return []
     line = [hole[(start + 1 + k) % n] for k in range(n)]
     pieces = list(zip(line, line[1:]))
     # Outside the opening, on the floor.
@@ -441,8 +450,7 @@ def _top_railing(mesh, stairs: Stairs, params: StairParams, hole, beside):
         run.append((q, stairs.rise))
     if len(run) > 1:
         parts.append(run)
-    for part in parts:
-        railing(mesh, part, params, level=True)
+    return parts
 
 
 def railing(mesh, run, params: StairParams, level=False):
@@ -502,8 +510,12 @@ def strip(mesh, points, lows, highs, width, material):
     mesh.face(rings[-1], (d[0], d[1], 0.0), material)
 
 
-def stair_collision(params: StairParams, rise: float) -> list[MeshData]:
-    """Convex pieces: a ramp for each flight, and a block for landings and wedges."""
+def stair_collision(params: StairParams, rise: float, slab: float | None = None, beside=None,
+                    beside_top=None) -> list[MeshData]:
+    """Convex pieces: a ramp for each flight, a block for landings and wedges, and closed railings.
+
+    The rest is as for stair_mesh. Without a ``slab`` there is no floor above.
+    """
     stairs = layout(params, rise)
     height = stairs.steps[0].top
     flights: dict[int, list[Step]] = {}
@@ -524,7 +536,46 @@ def stair_collision(params: StairParams, rise: float) -> list[MeshData]:
                           else (max(0.0, start - BEAM), end - height - BEAM))
             _ramp(mesh, (a, b, c, e), start, end, low0, low1)
         pieces.append(mesh)
+    if params.railing != "NONE":
+        runs = _runs_beside(stairs, params, beside or (lambda p: False))
+        if slab is not None:
+            runs += _runs_above(stairs, params, slab, beside_top or (lambda p: False))
+        for run in runs:
+            run = _without_middles(run)
+            pieces += [_fence(a, b, params.railing_height) for a, b in zip(run, run[1:])]
     return pieces
+
+
+def _without_middles(run) -> list:
+    """Only the points of a railing where its direction or its slope changes."""
+    points = [(*p, z) for p, z in run]
+    kept = points[:1]
+    for p, q in zip(points[1:], points[2:]):
+        whole = math.dist(kept[-1], q)
+        t = math.dist(kept[-1], p) / whole
+        if math.dist(p, tuple(a + (b - a) * t for a, b in zip(kept[-1], q))) > 5e-3:
+            kept.append(p)
+    return [(p[:2], p[2]) for p in (*kept, points[-1])]
+
+
+def _fence(start, end, height: float) -> MeshData:
+    """A closed plate from the floor to the handrail."""
+    (p, z0), (q, z1) = start, end
+    length = math.dist(p, q)
+    d = ((q[0] - p[0]) / length, (q[1] - p[1]) / length)
+    n = (-d[1] * FENCE / 2, d[0] * FENCE / 2)
+    side = [(p, z0), (q, z1), (q, z1 + height), (p, z0 + height)]
+    faces = [[(x + n[0] * s, y + n[1] * s, z) for (x, y), z in side] for s in (1, -1)]
+    mesh = MeshData()
+    for face, s in zip(faces, (1, -1)):
+        mesh.face(face, (n[0] * s, n[1] * s, 0.0), FLOOR)
+    slope = (z1 - z0) / length
+    outs = ((d[0] * slope, d[1] * slope, -1.0), (*d, 0.0), (-d[0] * slope, -d[1] * slope, 1.0),
+            (-d[0], -d[1], 0.0))
+    for k, out in enumerate(outs):
+        j = (k + 1) % 4
+        mesh.face([faces[0][k], faces[0][j], faces[1][j], faces[1][k]], out, FLOOR)
+    return mesh
 
 
 def _ramp(mesh, corners, start, end, low0, low1):

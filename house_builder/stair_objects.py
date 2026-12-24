@@ -110,7 +110,7 @@ def sync(storey, source, rise, slab, plans: list[Plan | None], texture_size) -> 
     for obj in found:
         params = obj.house_builder_stairs.read()
         place = place_of(obj)
-        look = repr((params, place, rise, slab, plans, texture_size, obj.name))
+        look = repr((params, place, rise, slab, plans, texture_size, obj.name, "solid railings"))
         if obj.get(LOOK_KEY) == look:
             continue
         beside = [_beside(plan, place) if plan else None for plan in plans]
@@ -122,7 +122,7 @@ def sync(storey, source, rise, slab, plans: list[Plan | None], texture_size) -> 
         for hull in with_role(storey, HULL_ROLE):
             if hull[PART_KEY] == obj.name:
                 remove(hull)
-        for i, piece in enumerate(stair_collision(params, rise)):
+        for i, piece in enumerate(stair_collision(params, rise, slab, *beside)):
             mesh = new_mesh(f"{storey.name}_Collision_{obj.name[len(storey.name) + 1:]}_{i:02d}", piece)
             hull = bpy.data.objects.new(mesh.name, mesh)
             hull[ROLE_KEY], hull[PART_KEY] = HULL_ROLE, obj.name

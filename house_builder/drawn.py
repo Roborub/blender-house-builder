@@ -62,7 +62,7 @@ CHIMNEY = "Chimney"  # Made after all storeys, because it goes up through their 
 COVERS = (*ON_ROOF, CHIMNEY)  # What hides the rooms from above.
 ROOF_FAILED = "house_builder_roof_failed"  # Whether slopes don't meet, so it is flat.
 BUILT = "house_builder_built"  # What a storey was built from, see _all_of.
-HULLS_KEY, HULLS = "house_builder_hulls", 2  # Goes up when more gets collision.
+HULLS_KEY, HULLS = "house_builder_hulls", 3  # Goes up when more gets collision.
 ROOM = "room"  # Stored on the faces of parts: the room's place in the list, from 1.
 
 _plans: dict[str, tuple] = {}  # What read_plan found last for each plan object.
