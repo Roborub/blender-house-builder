@@ -394,6 +394,19 @@ def test_collision_of_every_floor_is_at_its_height(  # noqa: F811
     assert max(heights) > level + 2
 
 
+def test_houses_from_before_get_solid_roofs_on_export(building, tmp_path):  # noqa: F811
+    upper = add_storey(building)
+    for storey in (building, upper):
+        for hull in with_role(storey, "COLLISION"):
+            if hull["house_builder_part"] in {"Roof", "Ceiling"}:
+                bpy.data.objects.remove(hull)
+        del plan_object(storey)["house_builder_hulls"]
+    found = load(export_building(building, tmp_path, "UNITY"))
+    collision = next(o for name, o in found.items() if "Collision" in name)
+    roof = next(o for name, o in found.items() if name.endswith("_Roof"))
+    assert world_box(collision)[5] == pytest.approx(world_box(roof)[5], abs=1e-3)
+
+
 def test_unity_import_script(building, tmp_path):  # noqa: F811
     bpy.context.scene.house_builder.directory = str(tmp_path)
     assert bpy.ops.house_builder.save_unity_importer() == {"FINISHED"}
