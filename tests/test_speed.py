@@ -7,7 +7,7 @@ bpy = pytest.importorskip("bpy")
 
 from test_drawn import addon, building, parts, shapes  # noqa: E402, F401
 
-from house_builder import drawn, opening_objects as openings  # noqa: E402
+from house_builder import drawn, opening_objects as openings, sections  # noqa: E402
 from house_builder.drawn import (  # noqa: E402
     add_storey, known, layout_of, plan_object, read_plan, rebuild, roof_of_section, roofs_of,
 )
@@ -196,7 +196,12 @@ def test_cutting_again_gives_the_same():
                     ((0.0, 1.0, 0.0), 1.0, True), ((0.0, -1.0, 0.0), 1.0, True)])
     far = Space([((1.0, 0.0, 0.0), -5.0, True)])
     cut = cut_away(mesh, [(inside, True), (far, True)])
-    assert cut_away(mesh, [(inside, True)]) is cut and len(cut.faces) > 0
+    kept, count = len(sections._cut), len(cut.faces)
+    cut.box((5, 5, 0), (6, 6, 1), "Roof")  # What the caller does to it doesn't matter.
+    cut.paint({"Roof": "Floor"})
+    again = cut_away(mesh, [(inside, True)])
+    assert len(sections._cut) == kept and len(again.faces) == count > 0
+    assert set(again.materials) == {"Roof"}
     assert max(len(f) for f in cut_away(mesh, [(far, True)]).faces) == 4
     mesh.box((3, 3, 0), (4, 4, 1), "Roof")
-    assert len(cut_away(mesh, [(inside, True)]).faces) > len(cut.faces)
+    assert len(cut_away(mesh, [(inside, True)]).faces) > count

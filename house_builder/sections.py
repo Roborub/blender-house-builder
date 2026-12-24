@@ -282,7 +282,7 @@ def cut_away(mesh: MeshData, spaces: list[tuple[Space, bool]]) -> MeshData:
     space comes with False.
 
     Most of a roof stays as it was between two updates of a house, so the last results are kept.
-    They are only to read from.
+    The caller gets a copy, because more is added to it and it is painted.
     """
     if not mesh.faces:
         return MeshData()
@@ -298,7 +298,7 @@ def cut_away(mesh: MeshData, spaces: list[tuple[Space, bool]]) -> MeshData:
         if len(_cut) > 200:
             _cut.popitem(last=False)
     _cut.move_to_end(key)
-    return _cut[key]
+    return _cut[key].copy()
 
 
 def _cut_away(mesh: MeshData, spaces) -> MeshData:

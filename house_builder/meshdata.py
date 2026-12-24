@@ -71,6 +71,12 @@ class MeshData:
         self._island_count = 0
         self._shifts: dict[int, float] = {}  # Sideways, for faces unrolled from a curve.
 
+    def copy(self) -> "MeshData":
+        made = MeshData()
+        for name, value in vars(self).items():
+            setattr(made, name, value if isinstance(value, int) else value.copy())
+        return made
+
     def new_island(self) -> int:
         self._island_count += 1
         return self._island_count - 1
