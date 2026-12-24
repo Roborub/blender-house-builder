@@ -52,4 +52,6 @@ def hull_object(part: str, names) -> str:
     """The object that a piece of collision belongs to."""
     if part not in names and part in {"Walls", "Supports"}:
         return "ExteriorWalls" if "ExteriorWalls" in names else "Walls"
+    if part not in names and part in {"Roof", "Ceiling", "Dormers"}:
+        return next((n for n in ("Roof", "Gables", "Ceiling", "Walls") if n in names), part)
     return part

@@ -26,6 +26,7 @@ from .building import (
     roof_edges, vaulted_rooms, with_shape,
 )
 from .building_params import WallSettings
+from .covers import cover_collision
 from .exterior_params import ExteriorParams
 from .looks import add_prefixes
 from .materials import WALL, choice
@@ -61,6 +62,7 @@ CHIMNEY = "Chimney"  # Made after all storeys, because it goes up through their 
 COVERS = (*ON_ROOF, CHIMNEY)  # What hides the rooms from above.
 ROOF_FAILED = "house_builder_roof_failed"  # Whether slopes don't meet, so it is flat.
 BUILT = "house_builder_built"  # What a storey was built from, see _all_of.
+HULLS_KEY, HULLS = "house_builder_hulls", 2  # Goes up when more gets collision.
 ROOM = "room"  # Stored on the faces of parts: the room's place in the list, from 1.
 
 _plans: dict[str, tuple] = {}  # What read_plan found last for each plan object.
@@ -473,6 +475,13 @@ def rebuild(collection, plan: Plan | None = None, draft: bool = False,
     _sync_on_roof(stack)
 
 
+def update_hulls(stack) -> None:
+    """Build the storeys again whose collision is from an older version of this add-on."""
+    for storey in stack:
+        if plan_object(storey).get(HULLS_KEY) != HULLS and plan_object(storey).mode != "EDIT":
+            rebuild(storey)
+
+
 def _all_of(collection) -> str:
     """All that the parts of a storey depend on, to tell whether it has to be built again."""
     source = plan_object(collection)
@@ -710,6 +719,7 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False,
         if layout.lids and obj[fixtures.COVERED_KEY]:
             made = {name: lowered(mesh, layout.lids) for name, mesh in made.items()}
         merge(parts, made)
+    covers = cover_collision(parts, layout, cuts, dormers) if not draft else {}
     parts = divide(parts)
     if source.mode != "EDIT":
         if plan.apart and not draft:  # Walls may have moved closer to these places.
@@ -756,15 +766,16 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False,
     if draft:
         return
     hulls = [(hull_object(name, parts), piece)
-             for name, group in build_collision(
-                 layout, params, cuts, styles, around, exterior).items() for piece in group]
+             for name, group in {**build_collision(
+                 layout, params, cuts, styles, around, exterior), **covers}.items()
+             for piece in group]
     for obj, outline, chosen in porches:
         hulls += [(obj.name, piece) for piece in porch_collision(outline, chosen, site)]
     if around.below is None:
         hulls += fixtures.sync_steps(collection, -site.ground, params.texture_size)
     fixtures.note_count(collection, source)
     _set_hulls(collection, source, hulls, "COLLISION")
-    source[BUILT] = _all_of(collection)
+    source[BUILT], source[HULLS_KEY] = _all_of(collection), HULLS
 
 
 _CURVED = {"Walls", "ExteriorWalls", "Roof", "RoofTrim", "Foundation", "Siding", "ExteriorTrim"}

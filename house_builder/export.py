@@ -9,7 +9,7 @@ from pathlib import Path
 import bpy
 
 from . import exterior_objects
-from .drawn import PART_KEY, plan_object
+from .drawn import PART_KEY, plan_object, update_hulls
 from .meshes import remove, with_role
 from .room_split import ROOM_KEY, split_rooms
 from .storeys import ground, storeys
@@ -41,6 +41,7 @@ def export_building(collection, directory, engine: str = "UNITY",
         raise ValueError(f"Unknown engine: {engine}")
     collection = ground(collection)
     stack = storeys(collection)
+    update_hulls(stack)
 
     def every(role):
         return [o for storey in stack for o in with_role(storey, role)]

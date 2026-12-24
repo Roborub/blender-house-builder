@@ -64,7 +64,7 @@ def parts(collection):
 
 def test_building_objects(building):
     assert names(with_role(building, "PART")) == PARTS
-    assert len(with_role(building, "COLLISION")) == 6
+    assert len(with_role(building, "COLLISION")) == 11
     for obj in building.objects:
         assert not obj.data.validate(verbose=True)
     assert all(len(o.data.materials) == 1 for o in with_role(building, "PART"))
@@ -173,10 +173,12 @@ def test_export_round_trip(building, tmp_path, engine):
     else:
         bpy.ops.import_scene.fbx(filepath=str(path))
     meshes = names(o for o in bpy.data.objects if o.type == "MESH")
-    hulls = [f"Building_Collision_{i:02d}" for i in range(6)]
+    hulls = [f"Building_Collision_{i:02d}" for i in range(11)]
     if engine == "UNREAL":
         hulls = [f"UCX_Building_Walls_{i:02d}" for i in range(4)]
-        hulls += ["UCX_Building_Floor_04", "UCX_Building_Foundation_05"]
+        hulls += ["UCX_Building_Floor_04", "UCX_Building_Foundation_05",
+                  "UCX_Building_Ceiling_06"]
+        hulls += [f"UCX_Building_Roof_{i:02d}" for i in range(7, 11)]
     if engine == "UNITY":
         hulls = ["Building_Collision"]
     assert meshes == sorted(PARTS + hulls)
@@ -670,6 +672,9 @@ def test_unchanged_parts_keep_their_mesh(building):
     walls, hulls = parts(building)["Walls"].data, with_role(building, "COLLISION")
     plan_object(building).house_builder.roof_pitch = 50
     assert parts(building)["Walls"].data == walls
+    assert with_role(building, "COLLISION") != hulls  # The roof has some.
+    hulls = with_role(building, "COLLISION")
+    plan_object(building).house_builder.crown_size = 0.15
     assert with_role(building, "COLLISION") == hulls
     before = shapes(building)
     walls.vertices[0].co.z += 1  # Edited by hand, so made anew.
