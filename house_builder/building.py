@@ -18,6 +18,7 @@ from .foundation import (
     DOOR_LANDING, PIER, add_base, add_piers, add_turned, pier_places, steps_collision,
     steps_mesh, union,
 )
+from .lids import add_steps, find_lids, lowered, slant
 from .materials import (
     CEILING, FLOOR, FOUNDATION, PILLAR, PLASTER, ROOF, TRIM, WALL, choice, choices, in_room,
 )
@@ -161,6 +162,16 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
                 parts["Ceiling"].face([(*p, height) for p in piece], DOWN,
                                       in_room(choice(CEILING, style.ceiling_material), room))
         _crown(parts["Trim"], upper, loop, style, height, high, room)
+    lids = find_lids(edges)
+    if lids:  # A roof section comes down into the rooms.
+        for name in ("Walls", "Ceiling", "Siding", "Trim"):
+            parts[name] = lowered(parts[name], lids)
+        for i, (room, style) in enumerate(zip(layout.rooms, styles)):
+            if style.ceiling and not _is_nested(layout, room):
+                slant(parts["Ceiling"], simplify(room.points), heights[room.component], lids,
+                      in_room(choice(CEILING, style.ceiling_material), i), around.ceiling_holes)
+        add_steps(parts["Walls"], layout, footprint(layout), max(heights.values()), lids, outer,
+                  choice(PLASTER, params.wall_material))
     if around.below is not None and base < 0:
         _underside(parts["Floor"], layout, styles, base, around)
         _shafts(parts["Floor"], layout, styles, base, around.floor_holes)
@@ -185,6 +196,8 @@ def build_parts(layout: Layout, params: BuildingParams, placed: list[Placed] = (
         add_gable_vents(made, edge, exterior, tall)
         if edge.others:
             made = cut_away(made, edge.others)
+            if edge.lids and edge.gables:  # On the walls below a raised roof.
+                made = lowered(made, edge.lids)
             parts["Eaves"].take(made, [True] * len(made.faces))
     if edges:
         add_strips(parts["Eaves"], layout, placed, exterior, max(s.roof_thickness for s in styles),
@@ -418,12 +431,14 @@ def pitch_above(edges: list[RoofEdge], layout: Layout, wall: int) -> float | Non
 
 
 def find_gables(layout: Layout, styles, above) -> dict[int, Gable]:
-    """The gable above each wall that has one."""
+    """The gable above each wall that has one. The layout also learns where roof sections come
+    down into the rooms."""
     if not layout.sheets and not layout.source.sections and not any(
             s.roof == "GABLE" for s in styles) and not any(
             w.slope for w in layout.source.walls):
         return {}
     edges = roof_edges(layout, styles, above, shaped=False)
+    layout.lids = find_lids(edges)
     style_of = {id(r): s for r, s in zip(layout.rooms, styles)}
     result = {}
     for i in range(layout.straight):
@@ -565,7 +580,7 @@ def _wall_collision(layout: Layout, index: int, base: float, placed) -> list[Mes
     a, d = layout.start((index, 0)), layout.direction((index, 0))
     pieces = []
     doors = [h for h in holes_on(layout.plan, placed, (index, 0)) if h.door]
-    if layout.sheets:
+    if layout.sheets or layout.lids:
         found = raised_collision(layout, index, rest, base, doors)
         if found:
             return found
@@ -948,9 +963,12 @@ def _shaped_section(number: int, layout: Layout, heights, level, above, outer, t
                if not _is_nested(layout, r) and overlap(edges[0].wall, r.centre) > 1e-4),
               default=level)
     if low < level - 1e-3:
-        for wall in _risers(mesh, edges[0], houses, low, level, outer, tall):
-            wall.others = edges[0].others
+        below = MeshData()
+        for wall in _risers(below, edges[0], houses, low, level, outer, tall):
+            wall.others, wall.lids = edges[0].others, edges[0].lids
             edges.append(wall)
+        below = lowered(below, edges[0].lids)
+        mesh.take(below, [True] * len(below.faces))
     return [(edges[0], mesh), *((edge, MeshData()) for edge in edges[1:])]
 
 

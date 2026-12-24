@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from .attic import cut_face, cut_slope
 from .building_params import BuildingParams
 from .eaves import RoofEdge
+from .lids import top_of
 from .materials import ROOF, TRIM, WALL, choice
 from .meshdata import MeshData
 from .plan import Layout, Point, lerp, segment_position
@@ -180,7 +181,7 @@ def _fronts(mesh: MeshData, layout: Layout, sheet: Sheet, border: Border, outer:
             tops = [(u, z) for u, z, _ in gaps]
         else:
             foot = [(0.0, 0.0), (length, 0.0)]
-            tops = [(u, z - low) for u, z in sheet.profile(a, b)]
+            tops = _with_zeros([(u, z - low) for u, z in sheet.profile(a, b)])
         if not tops or max(h - at_metre(foot, u) for u, h in tops) < SAME:
             continue
         flat = simplify([*foot, *((u, max(0.0, h)) for u, h in tops[::-1])])
@@ -192,6 +193,16 @@ def _fronts(mesh: MeshData, layout: Layout, sheet: Sheet, border: Border, outer:
     gables = {k for k, _ in faces}
     return RoofEdge(outline, outline, [i is not None for i in numbers], gables, low, low, faces,
                     1.0, rakes={k: 0.0 for k in gables}, pitches=[90.0] * n, shaped=True)
+
+
+def _with_zeros(line) -> list[tuple[float, float]]:
+    """The same heights with a point wherever they go through zero."""
+    result = line[:1]
+    for (u0, z0), (u1, z1) in zip(line, line[1:]):
+        if z0 * z1 < 0:
+            result.append((u0 + (u1 - u0) * z0 / (z0 - z1), 0.0))
+        result.append((u1, z1))
+    return result
 
 
 def _overhang(sheet: Sheet, border: Border, i: int, style: BuildingParams) -> float:
@@ -339,8 +350,9 @@ def _foot(outline, plane, part) -> int:
 
 
 def raised_collision(layout: Layout, index: int, rest, base: float, doors) -> list[MeshData]:
-    """Convex pieces of a wall that goes up to its sheet, or nothing if it has none."""
-    tops = highest(layout, index)
+    """Convex pieces of a wall that goes up to its sheet, or down to a roof section. Nothing if it
+    has neither."""
+    tops = highest(layout, index) if layout.sheets else top_of(layout, index)
     if not tops:
         return []
     a, d = layout.start((index, 0)), layout.direction((index, 0))

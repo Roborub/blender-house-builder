@@ -35,6 +35,7 @@ from .meshdata import MeshData
 from .openings import place
 from .parts import OBJECTS, ON_ROOF, divide, hull_object, merge
 from .plan import Apart, Fold, Front, Layout, Plan, Wall, contains
+from .lids import lowered
 from .porch import Site, is_under_section, porch_collision, porch_parts
 from .properties import write_params
 from .section_shape import frames
@@ -306,8 +307,9 @@ def add_gables(collection, layout: Layout, styles) -> None:
     above = _around(collection).above
     key = repr((layout.source, styles, above))
     if _gables.get(collection.name, ("",))[0] != key:
-        _gables[collection.name] = key, find_gables(layout, styles, above)
-    layout.gables = _gables[collection.name][1]
+        gables = find_gables(layout, styles, above)
+        _gables[collection.name] = key, gables, layout.lids
+    _, layout.gables, layout.lids = _gables[collection.name]
 
 
 def shaped_plan(collection, plan: Plan) -> Plan:
@@ -599,6 +601,8 @@ def _rebuild(collection, plan: Plan | None = None, draft: bool = False,
         made = porch_parts(outline, chosen, site)
         obj[fixtures.COVERED_KEY] = is_under_section(outline, chosen, site)
         fixtures.dress(obj, made.pop("Deck"), params.texture_size)
+        if layout.lids and obj[fixtures.COVERED_KEY]:
+            made = {name: lowered(mesh, layout.lids) for name, mesh in made.items()}
         merge(parts, made)
     parts = divide(parts)
     if source.mode != "EDIT":

@@ -13,7 +13,9 @@ import math
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
+from .attic import without
 from .building_params import BuildingParams
+from .lids import low_parts, overlapping, split
 from .materials import TRIM
 from .meshdata import MeshData, dot, face_normal
 from .plan import Fold, Layout, Plan, Point, Wall, area, segment_position
@@ -225,12 +227,21 @@ def add_section(mesh: MeshData, made: Plan, layout: Layout, heights, above, oute
     island = mesh.new_island()
     open_air = combine([[main.wall], houses], lambda u: True if (
         u[0] is not None and u[1] is None) else None).get(True, ())
-    for part in open_air:
-        for piece in pieces(part):
-            mesh.face([(*p, level) for p in piece], DOWN, TRIM, island)
-    wide = extended(sheets_of(made)[0], reach_of(made, style.roof_overhang))
+    sheet = sheets_of(made)[0]
+    wide = extended(sheet, reach_of(made, style.roof_overhang))
+    low = low_parts(wide.slopes(), level)
+    for piece in (q for part in open_air for p in pieces(part) for q in convex_pieces(p)):
+        for part in without(piece, [outline for outline, _ in low]) if low else [piece]:
+            mesh.face([(*p, level) for p in part], DOWN, TRIM, island)
+        for outline, slope in low:  # The roof itself closes it there.
+            for part in overlapping(piece, outline):
+                mesh.face([(*p, slope(p)) for p in part], DOWN, TRIM)
     main.solid = _spaces(wide, main, level, houses, style.roof_thickness)
-    main.others += [(space, True) for space in _taken(layout, heights, above, level)]
+    taken = _taken(layout, heights, above, level)
+    main.others += [(space, True) for space in _solid(taken)]
+    # A bit more than the roof, for what is on the walls.
+    main.lids = low_parts(extended(sheet, reach_of(made, style.roof_overhang) + 0.1).slopes(),
+                          level, [outline for outline, _ in taken])
     for edge in edges:
         edge.others = main.others  # The same list, which gets the other roofs later.
     return [main, *(e for e in edges if e is not main)]
@@ -254,8 +265,17 @@ def _spaces(sheet, main, level: float, houses, thick: float) -> list[Space]:
                 return None
             return "EDGE" if under[2] is None else "HOUSE" if under[3] is not None else "OPEN"
 
-        for where, shapes in combine([[outline], [main.edge], [main.wall], houses], kind).items():
-            for piece in (q for s in shapes for p in pieces(s) for q in convex_pieces(p)):
+        parts = [(where, q) for where, shapes in combine(
+            [[outline], [main.edge], [main.wall], houses], kind).items()
+            for s in shapes for p in pieces(s) for q in convex_pieces(p)]
+        for where, whole_piece in parts:
+            both = [(where, whole_piece)]
+            if where == "OPEN":  # Below its walls it is only as thick as its edge.
+                both = zip(("OPEN", "EDGE"), split(
+                    whole_piece, lambda p, plane=plane: sheet.level(plane, p), level))
+            for where, piece in both:
+                if not piece:
+                    continue
                 planes = [(n, foot + thick * n[2], True)]
                 if where == "EDGE":
                     planes.append((tuple(-c for c in n), -foot, True))
@@ -276,12 +296,17 @@ def _sides(outline, lines):
 
 
 def _taken(layout: Layout, heights, above, level: float):
-    """Where no roof can be: in the storey above, and in rooms that are higher than it starts."""
+    """Where no roof can be: in the storey above, and in rooms that are higher than it starts.
+    The outlines, and how high those rooms are."""
     solid = [(list(outline), None) for outline in above]
     half = max((w.thickness for w in layout.plan.walls), default=0.0) / 2
     solid += [(grown(simplify(r.centre), half), heights[r.component])
               for r in layout.rooms if heights[r.component] > level + 0.01]
-    for outline, top in solid:
+    return solid
+
+
+def _solid(taken):
+    for outline, top in taken:
         for piece in convex_pieces(outline if area(outline) > 0 else outline[::-1]):
             planes = list(_sides(piece, [outline]))
             yield Space(planes if top is None else [*planes, ((0.0, 0.0, 1.0), top, True)])
@@ -363,13 +388,12 @@ def with_section(plan: Plan, made: Section, styles=()) -> Plan:
                 "HIP", 0, min(max(style.roof_pitch, 5.0), 70.0), 0.0, style.roof_overhang,
                 style.roof_thickness, style.roof_material)
             level = max(w.height for w in plan.walls)
-            low = min([level, *(p[2] for p in sheet.points)])  # Walls below a section stay whole.
             heights = {p[:2]: p[2] for p in sheet.points}
             folds = [f for k, f in enumerate(plan.folds) if k in sheet.cuts]
             result.sections.append(Section(
-                corners, params, "", tuple((i, round(heights[p] - low, 5))
+                corners, params, "", tuple((i, round(heights[p] - level, 5))
                                            for i, p in enumerate(corners)),
-                _moved(folds, -low),
+                _moved(folds, -level),
                 tuple(f for f in plan.fronts if any(
                     _away(f.spot, a, b) < 0.02 for a, b in zip(points, points[1:] + points[:1])))))
         result.tops, result.folds, result.apart, result.fronts = {}, [], [], []

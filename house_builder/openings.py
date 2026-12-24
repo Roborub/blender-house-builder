@@ -155,6 +155,14 @@ def _problem(layout: Layout, placed: Placed, others) -> str:
             heights = [replace(gable, top=gable.roof).height(u) for u in (u0 - side, u1 + side)]
             if placed.z1 + above > min(heights) and placed.z0 - below < max(heights) + LOWER_ROOF:
                 return "It goes through the lower roof"
+    if layout.lids:
+        from .lids import top_of
+
+        for shift in (-wall.thickness / 2, wall.thickness / 2):
+            top = top_of(layout, placed.wall, shift)
+            if top and placed.z1 + max(EDGE, above) > Gable(top, True).lowest(
+                    u0 - side, u1 + side) + 1e-4:
+                return "It doesn't fit under the roof"
     for other in others:
         if other.wall != placed.wall:
             continue

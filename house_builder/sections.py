@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from .attic import below, without
 from .building_params import ROOFS, BuildingParams
 from .eaves import RoofEdge
-from .materials import ROOF
+from .materials import ROOF, in_room
 from .meshdata import MeshData, _axes, dot, face_normal
 from .params import material_setting, setting
 from .plan import Fold, Front, Layout, Point, area, contains, lerp, segment_position
@@ -296,15 +296,17 @@ def cut_away(mesh: MeshData, spaces: list[tuple[Space, bool]]) -> MeshData:
             if len(part) > 2 and any(_overlaps(part, p) for p in own):
                 holes.append(part)
         island = islands.setdefault(mesh.islands[i], len(islands))
+        material = in_room(mesh.materials[i], mesh.rooms[i])
+        shift = mesh.shift_of(i)
         if not holes:
-            result.face(points, n, mesh.materials[i], island)
+            result.face(points, n, material, island, shift=shift)
             continue
         for piece in remains(flat, holes):
             piece = simplify(piece)
             if len(piece) < 3 or abs(area(piece)) < 1e-5:
                 continue
             result.face([tuple(o[k] + u * ux[k] + v * uy[k] for k in range(3)) for u, v in piece],
-                        n, mesh.materials[i], island)
+                        n, material, island, shift=shift)
     result._island_count = len(islands)
     return result
 

@@ -112,8 +112,9 @@ for less than half.
 and cut it, drag its sides up or down, or put a gable in front of it. The cuts and gables belong to that
 section and follow when it moves, grows or is raised. Used on the roof of rooms without a section, they
 turn that roof into one. A roof that was shaped before the first section is drawn stays, as sections
-of its own, unless the new one covers most of it. The walls below sections stay as high as they are, so
-the sides of a section can't go lower than that. **Automatic Roof** in the panel, or A in those tools,
+of its own, unless the new one covers most of it. Where a section comes down below the top of the walls,
+the walls end at it and the ceiling follows its slope. Doors and windows that no longer fit there lose
+their hole, and the tool tells how many do. **Automatic Roof** in the panel, or A in those tools,
 gives a section the roof from its settings again.
 
 A section that covers most of a porch takes the place of the porch's own roof, and the posts reach up
